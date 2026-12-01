@@ -11,12 +11,15 @@ mod geometry;
 mod hdf5_loader;
 mod image_render;
 mod line_profile;
+mod mask_api;
+mod mask_editor;
 mod monitor;
 mod monitor_prefetch;
 mod recent_files;
 mod remote;
 mod text;
 mod tiff_loader;
+mod tools_lock;
 mod viewport;
 
 use std::path::PathBuf;
@@ -45,6 +48,11 @@ struct Args {
     /// Defaults to $HOME/.config/pumpkin/config.toml if not given.
     #[arg(long)]
     config: Option<PathBuf>,
+
+    /// Prompt for a numerical "Eiger Tools" password, print the config line holding
+    /// its hash, and exit.
+    #[arg(long)]
+    hash_password: bool,
 }
 
 /// Ensure HDF5_PLUGIN_PATH points to an existing directory.
@@ -127,6 +135,15 @@ fn setup_hdf5_plugin_path(config_path: Option<&std::path::Path>) {
 
 fn main() -> anyhow::Result<()> {
     let args = Args::parse();
+
+    if args.hash_password {
+        let password = rpassword::prompt_password("Numerical password: ")?;
+        let hash = tools_lock::hash_password(&password)?;
+        anyhow::ensure!(rpassword::prompt_password("Repeat: ")? == password, "the passwords do not match");
+        eprintln!("Add this line to the config file, above the first [section]:");
+        println!("eiger_tools_password_hash = '{hash}'");
+        return Ok(());
+    }
 
     // Load config: explicit path → error if missing; default path → silent skip.
     let (cfg, cfg_path) = match args.config {
@@ -237,6 +254,7 @@ fn main() -> anyhow::Result<()> {
 
     let splash_folder = cfg.splash_folder.clone();
     let ui_scale = cfg.ui_scale;
+    let tools_password_hash = cfg.eiger_tools_password_hash.clone();
     let data_browser_cfg = cfg.data_browser.clone();
 
     eframe::run_native(
@@ -247,7 +265,7 @@ fn main() -> anyhow::Result<()> {
                 cc.egui_ctx.set_pixels_per_point(scale);
             }
             let remote_rx = remote::start_remote_listener(remote_port, cc.egui_ctx.clone());
-            Ok(Box::new(PumpkinApp::new(cc, dcu_url, poll_period_ms, unfocused_poll_period_ms, monitor_pause_ms, idle_pause_secs, auto_connect, contrast, overlays, splash_folder, remote_rx, commands_file, commands_file_enabled, commands_file_poll_interval_ms, data_browser_cfg)))
+            Ok(Box::new(PumpkinApp::new(cc, dcu_url, poll_period_ms, unfocused_poll_period_ms, monitor_pause_ms, idle_pause_secs, auto_connect, contrast, overlays, splash_folder, remote_rx, commands_file, commands_file_enabled, commands_file_poll_interval_ms, data_browser_cfg, tools_password_hash)))
         }),
     )
     .map_err(|e| anyhow::anyhow!("eframe error: {e}"))?;

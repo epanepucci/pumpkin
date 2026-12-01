@@ -88,6 +88,10 @@ pub struct Config {
     /// Half-width in source pixels of the loupe region shown when Z is held (default 10 → 20×20 pixels).
     #[serde(alias = "loupe-radius")]
     pub loupe_radius: Option<u32>,
+    /// Argon2 hash of the numerical password protecting the "Eiger Tools" section, as
+    /// printed by `pumpkin --hash-password`. The section stays locked without it.
+    #[serde(alias = "eiger-tools-password-hash")]
+    pub eiger_tools_password_hash: Option<String>,
     pub contrast: ContrastConfig,
     #[serde(alias = "resolution-rings")]
     pub resolution_rings: RingConfig,

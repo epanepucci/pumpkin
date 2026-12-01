@@ -73,6 +73,7 @@ Options:
   --dcu-url <URL>          Base URL of the DCU (e.g. http://192.168.1.100)
   --poll-period-ms <MS>    Monitor poll interval in milliseconds
   --config <PATH>          Path to a TOML config file
+  --hash-password          Print the config line for an "Eiger Tools" password and exit
 ```
 
 When `--dcu-url` is given on the command line, pumpkin connects automatically on startup.
@@ -94,6 +95,7 @@ commands_file                  = "/tmp/pumpkin-command.txt"
 commands_file_enabled          = true
 commands_file_poll_interval_ms = 500
 hdf5_plugin_path               = "/usr/lib64/hdf5/plugins"  # override bitshuffle search
+eiger_tools_password_hash      = '$argon2id$...'  # from --hash-password; locked if absent
 splash_folder                  = "/path/to/splash-images"   # random PNG shown when idle
 
 [contrast]

@@ -5,6 +5,8 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1.0.102"
+argon2 = "0.6"
+base64 = "0.23"
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
@@ -18,4 +20,5 @@ serde_json = "1.0.149"
 tiff = "0.11.3"
 tokio = { version = "1.51.1", features = ["full"] }
 egui-file-dialog = "0.12"
+rpassword = "7"
 png = "0.18"

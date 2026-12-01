@@ -34,6 +34,10 @@ impl MonitorConfig {
         format!("{}/detector/api/{}/config/{}", self.dcu_url, self.api_version, param)
     }
 
+    pub fn detector_status_url(&self, param: &str) -> String {
+        format!("{}/detector/api/{}/status/{}", self.dcu_url, self.api_version, param)
+    }
+
     pub fn filewriter_config_url(&self, param: &str) -> String {
         format!("{}/filewriter/api/{}/config/{}", self.dcu_url, self.api_version, param)
     }

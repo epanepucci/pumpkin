@@ -112,7 +112,7 @@ pub struct PumpkinApp {
     auto_region: bool,
     lock_zoom: bool,
     zoom_speed: f32,
-    /// Which accordion section is currently open: 0 = Data browser, 1 = Current dataset.
+    /// Which accordion section is currently open: 0 = Data browser, 1 = Current dataset, 2 = Eiger Tools.
     active_panel: usize,
     show_help: bool,
     show_panel: bool,
@@ -136,6 +136,9 @@ pub struct PumpkinApp {
     file_dialog: FileDialog,
 
     data_browser: Option<crate::data_browser::DataBrowser>,
+
+    tools_lock: crate::tools_lock::ToolsLock,
+    mask_editor: crate::mask_editor::MaskEditor,
 
     dozor_data: Option<crate::dozor::DozorData>,
     dozor_collapsed: bool,
@@ -204,6 +207,7 @@ impl PumpkinApp {
         commands_file_enabled: bool,
         commands_file_poll_interval_ms: u64,
         data_browser_cfg: Option<crate::config::DataBrowserConfig>,
+        tools_password_hash: Option<String>,
     ) -> Self {
         let (on_demand_tx, on_demand_rx) = std::sync::mpsc::sync_channel(4);
         let mut app = Self {
@@ -276,6 +280,8 @@ impl PumpkinApp {
                 .add_file_filter_extensions("CBF image", vec!["cbf"])
                 .default_file_filter("HDF5 master or CBF"),
             data_browser: data_browser_cfg.map(crate::data_browser::DataBrowser::new),
+            tools_lock: crate::tools_lock::ToolsLock::new(tools_password_hash),
+            mask_editor: Default::default(),
             dozor_data: None,
             dozor_collapsed: false,
             line_profile_start: None,
@@ -636,6 +642,7 @@ impl PumpkinApp {
                     ui.label("Tab"); ui.label("Hide / show side panel"); ui.end_row();
                     ui.label("Ctrl+P"); ui.label("Play / stop movie (HDF5 only)"); ui.end_row();
                     ui.label("Ctrl+R"); ui.label("Toggle resolution rings"); ui.end_row();
+                    ui.label("Ctrl+Z"); ui.label("Undo mask brush stroke (Eiger Tools)"); ui.end_row();
                     ui.label("F11"); ui.label("Toggle fullscreen"); ui.end_row();
                     ui.label("?"); ui.label("Show this help"); ui.end_row();
                     ui.label("Hold F + left-drag"); ui.label("Adjust contrast (Foreground)"); ui.end_row();
@@ -1118,6 +1125,11 @@ impl PumpkinApp {
         });
     }
 
+    /// True while the Eiger Tools section is selected and unlocked.
+    fn tools_open(&self) -> bool {
+        self.active_panel == 2 && self.tools_lock.is_unlocked()
+    }
+
     /// Draw a styled accordion header. Returns true if it was clicked.
     fn accordion_header(ui: &mut Ui, title: &str, is_open: bool) -> bool {
         let height = 30.0;
@@ -1501,6 +1513,19 @@ impl PumpkinApp {
         }
         } // end active_panel == 1
 
+        // -- Eiger Tools --
+        if Self::accordion_header(ui, "Eiger Tools", self.active_panel == 2) { self.active_panel = 2; }
+        if self.tools_open() {
+            self.mask_editor.show(ui, &self.dcu_url);
+            ui.add_space(4.0);
+            if ui.button("Lock").on_hover_text("Require the password again (edits are kept)").clicked() {
+                self.tools_lock.lock();
+                self.mask_editor.cancel_confirm();
+            }
+        } else if self.active_panel == 2 {
+            self.tools_lock.show(ui);
+        }
+
         // -- Data browser --
         if let Some(ref mut db) = self.data_browser {
             if Self::accordion_header(ui, "Data browser", self.active_panel == 0) { self.active_panel = 0; }
@@ -1556,7 +1581,18 @@ impl PumpkinApp {
             None
         };
 
-        let Some(ref frame) = self.frame.clone() else {
+        // While the Eiger Tools section is open the pixel mask is drawn over the image, or on
+        // its own (`mask_only`) when there is no image of the same size.
+        let mask_open = self.tools_open();
+        if !mask_open {
+            self.mask_editor.reset_to_pan();
+        }
+        let displayed = if mask_open {
+            self.mask_editor.display_frame(self.frame.clone())
+        } else {
+            self.frame.clone().map(|f| (f, false))
+        };
+        let Some((ref frame, mask_only)) = displayed else {
             if !self.splash_loaded {
                 self.splash_loaded = true;
                 if let Some(ref dir) = self.splash_folder.clone() {
@@ -1597,8 +1633,14 @@ impl PumpkinApp {
         };
 
         // Center at 1:1 the first time a frame arrives.
-        if self.pending_fit && self.hdf5_frame_index == 0 {
+        // Never move the view under the brush in the middle of a stroke.
+        if self.pending_fit && self.hdf5_frame_index == 0 && !self.mask_editor.is_stroking() {
             self.view.zoom_to_one_centered(frame.width as f32, frame.height as f32, available);
+            self.pending_fit = false;
+        }
+
+        if mask_open && self.mask_editor.take_fit_request() && mask_only {
+            self.view.fit_to(frame.width as f32, frame.height as f32, available);
             self.pending_fit = false;
         }
 
@@ -1618,8 +1660,23 @@ impl PumpkinApp {
             }
         }
 
+        let brush_active = mask_open && self.mask_editor.brush_active();
+        if brush_active && !contrast_drag {
+            self.mask_editor.handle_input(&response, &self.view, available.min);
+            if self.connected && self.mask_editor.is_stroking() {
+                self.last_interaction_time = Some(std::time::Instant::now());
+            }
+            // The brush takes over the left button, so pan with the middle one.
+            if response.dragged_by(egui::PointerButton::Middle) {
+                self.view.offset -= response.drag_delta() / self.view.zoom;
+                self.view.clamp_offset(frame.width as f32, frame.height as f32, available);
+            }
+        } else {
+            self.mask_editor.end_stroke();
+        }
+
         // Handle pan + zoom input.
-        let view_changed = viewport::handle_input(&mut self.view, &response, Some(frame), self.zoom_speed, !contrast_drag);
+        let view_changed = viewport::handle_input(&mut self.view, &response, Some(frame), self.zoom_speed, !contrast_drag && !brush_active);
         if view_changed {
             if self.connected {
                 self.last_interaction_time = Some(std::time::Instant::now());
@@ -1653,7 +1710,11 @@ impl PumpkinApp {
             }
         }
 
-        let prefetched_id = if !self.on_demand_active {
+        let mask_texture = if mask_open { self.mask_editor.texture(ctx) } else { None };
+
+        let prefetched_id = if mask_only {
+            mask_texture
+        } else if !self.on_demand_active {
             self.monitor_prefetcher
                 .get(self.monitor_frame_index)
                 .map(|h| h.id())
@@ -1684,6 +1745,9 @@ impl PumpkinApp {
 
         // Clip the drawn image to the viewport area.
         let painter = ui.painter().with_clip_rect(available);
+        if mask_only {
+            painter.rect_filled(image_screen_rect, 0.0, egui::Color32::BLACK);
+        }
         painter.image(
             texture_id,
             image_screen_rect,
@@ -1691,9 +1755,24 @@ impl PumpkinApp {
             egui::Color32::WHITE,
         );
 
+        if let (Some(id), false) = (mask_texture, mask_only) {
+            painter.image(
+                id,
+                image_screen_rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
+        }
+
         // Draw overlays.
         viewport::draw_overlays(&painter, &self.view, available, frame, &self.overlays);
         self.draw_series_name_overlay(ui, available, frame);
+
+        if brush_active {
+            if let Some(hover) = response.hover_pos() {
+                self.mask_editor.draw_cursor(&painter, &self.view, available.min, hover);
+            }
+        }
 
         // Fullscreen hint in the top-right corner.
         if ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
@@ -1755,7 +1834,7 @@ impl PumpkinApp {
         }
 
         // Loupe (magnifying glass): hold Z to see a zoomed region around the cursor.
-        let z_held = ctx.input(|i| i.key_down(egui::Key::Z));
+        let z_held = ctx.input(|i| i.key_down(egui::Key::Z) && !i.modifiers.command);
         if z_held {
             if let Some(hover) = response.hover_pos() {
                 let img_pos = self.view.screen_to_image(hover, available.min);
@@ -1810,6 +1889,9 @@ impl PumpkinApp {
 
                     painter.rect_filled(loupe_rect, 2.0, egui::Color32::from_rgba_unmultiplied(0, 0, 0, 220));
                     painter.image(texture_id, loupe_rect, uv, egui::Color32::WHITE);
+                    if let (Some(id), false) = (mask_texture, mask_only) {
+                        painter.image(id, loupe_rect, uv, egui::Color32::WHITE);
+                    }
                     painter.rect_stroke(loupe_rect, 2.0, egui::Stroke::new(1.5_f32, egui::Color32::WHITE), egui::StrokeKind::Outside);
 
                     // Pixel value labels — one per source pixel, centered in its cell.
@@ -2153,6 +2235,7 @@ impl eframe::App for PumpkinApp {
         let fullscreen_shortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F11);
         let save_png_shortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
         let movie_shortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::P);
+        let undo_shortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
         let rings_shortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::R);
 
         // Movie mode never runs without an HDF5 series, nor against the live monitor
@@ -2188,6 +2271,17 @@ impl eframe::App for PumpkinApp {
 
         if self.show_help {
             self.show_help_window(ctx);
+        }
+
+        self.mask_editor.poll();
+        if self.tools_open() {
+            self.mask_editor.show_confirm(ctx, &self.dcu_url);
+        }
+        if self.tools_open()
+            && !ctx.wants_keyboard_input()
+            && ctx.input_mut(|i| i.consume_shortcut(&undo_shortcut))
+        {
+            self.mask_editor.undo();
         }
 
         self.show_actions_window(ctx);
