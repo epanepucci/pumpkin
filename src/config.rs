@@ -252,12 +252,12 @@ impl Default for DatasetConfig {
 /// search_depth  = 2
 ///
 /// # Table-level key; must come before the sub-tables above in the file.
-/// recent_monitored_max = 20   # how many "Recent monitored" files to remember
+/// recent_monitored_max = 20   # how many "Recent scans" files to remember
 /// ```
 #[derive(serde::Deserialize, Clone)]
 #[serde(default)]
 pub struct DataBrowserConfig {
-    /// How many files the "Recent monitored" list keeps, in memory and on disk.
+    /// How many files the "Recent scans" list keeps, in memory and on disk.
     /// Default 20; 0 keeps none.
     #[serde(alias = "recent-monitored-max")]
     pub recent_monitored_max: usize,

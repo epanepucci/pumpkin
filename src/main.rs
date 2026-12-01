@@ -1,4 +1,5 @@
 mod app;
+mod bookmarks;
 mod cbf_loader;
 mod config;
 mod contrast;

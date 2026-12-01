@@ -702,7 +702,7 @@ impl PumpkinApp {
                 if let Some(db) = self.data_browser.as_mut() {
                     let mut max = db.recent_max();
                     ui.horizontal(|ui| {
-                        ui.label("Recent monitored files kept:");
+                        ui.label("Recent scans kept:");
                         if ui.add(egui::DragValue::new(&mut max).range(0..=200))
                             .on_hover_text("Older entries are dropped from the list and from disk (config: recent_monitored_max)")
                             .changed()

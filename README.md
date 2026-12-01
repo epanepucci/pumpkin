@@ -139,7 +139,7 @@ Each proposal maps to a directory under `base_path`. Below proposals, the browse
 
 ```toml
 [data_browser]
-recent_monitored_max = 20   # "Recent monitored" files remembered (default 20; 0 = none)
+recent_monitored_max = 20   # "Recent scans" files remembered (default 20; 0 = none)
 
 [data_browser.proposal_source]
 base_path          = "/data/visitors/biomax"

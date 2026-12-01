@@ -42,6 +42,13 @@ impl RecentMonitored {
         list
     }
 
+    /// A list that is not saved to disk.
+    #[cfg(test)]
+    pub fn for_test(paths: Vec<&str>) -> Self {
+        let entries = paths.into_iter().map(|p| MonitoredFile { path: p.into(), seen_unix: 0 }).collect();
+        Self { entries, path: None, max_entries: DEFAULT_MAX_ENTRIES }
+    }
+
     pub fn max_entries(&self) -> usize {
         self.max_entries
     }
