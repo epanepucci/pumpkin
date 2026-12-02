@@ -78,6 +78,8 @@ Options:
 
 When `--dcu-url` is given on the command line, pumpkin connects automatically on startup.
 
+The "Eiger Tools" section is only shown when a DCU URL is set, with `--dcu-url` or `dcu_url` in the config file.
+
 ## Configuration
 
 Pumpkin reads `~/.config/pumpkin/config.toml` by default (or the path given by `--config`). All fields are optional.

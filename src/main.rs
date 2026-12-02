@@ -163,6 +163,10 @@ fn main() -> anyhow::Result<()> {
 
     // CLI args take precedence over config file values.
     let dcu_url_from_cli = args.dcu_url.is_some();
+    // The Eiger Tools section talks to the DCU, so it is only offered when a DCU URL
+    // was actually given (not the localhost fallback below).
+    let eiger_tools_enabled = args.dcu_url.as_deref().or(cfg.dcu_url.as_deref())
+        .is_some_and(|u| !u.trim().is_empty());
     let dcu_url = args.dcu_url
         .or(cfg.dcu_url.clone())
         .unwrap_or_else(|| "http://localhost".to_string());
@@ -266,7 +270,7 @@ fn main() -> anyhow::Result<()> {
                 cc.egui_ctx.set_pixels_per_point(scale);
             }
             let remote_rx = remote::start_remote_listener(remote_port, cc.egui_ctx.clone());
-            Ok(Box::new(PumpkinApp::new(cc, dcu_url, poll_period_ms, unfocused_poll_period_ms, monitor_pause_ms, idle_pause_secs, auto_connect, contrast, overlays, splash_folder, remote_rx, commands_file, commands_file_enabled, commands_file_poll_interval_ms, data_browser_cfg, tools_password_hash)))
+            Ok(Box::new(PumpkinApp::new(cc, dcu_url, poll_period_ms, unfocused_poll_period_ms, monitor_pause_ms, idle_pause_secs, auto_connect, contrast, overlays, splash_folder, remote_rx, commands_file, commands_file_enabled, commands_file_poll_interval_ms, data_browser_cfg, tools_password_hash, eiger_tools_enabled)))
         }),
     )
     .map_err(|e| anyhow::anyhow!("eframe error: {e}"))?;

@@ -137,6 +137,9 @@ pub struct PumpkinApp {
 
     data_browser: Option<crate::data_browser::DataBrowser>,
 
+    /// False when no DCU URL was configured (config file or --dcu-url): the
+    /// "Eiger Tools" section is then not shown at all.
+    eiger_tools_enabled: bool,
     tools_lock: crate::tools_lock::ToolsLock,
     mask_editor: crate::mask_editor::MaskEditor,
 
@@ -208,6 +211,7 @@ impl PumpkinApp {
         commands_file_poll_interval_ms: u64,
         data_browser_cfg: Option<crate::config::DataBrowserConfig>,
         tools_password_hash: Option<String>,
+        eiger_tools_enabled: bool,
     ) -> Self {
         let (on_demand_tx, on_demand_rx) = std::sync::mpsc::sync_channel(4);
         let mut app = Self {
@@ -280,6 +284,7 @@ impl PumpkinApp {
                 .add_file_filter_extensions("CBF image", vec!["cbf"])
                 .default_file_filter("HDF5 master or CBF"),
             data_browser: data_browser_cfg.map(crate::data_browser::DataBrowser::new),
+            eiger_tools_enabled,
             tools_lock: crate::tools_lock::ToolsLock::new(tools_password_hash),
             mask_editor: Default::default(),
             dozor_data: None,
@@ -642,7 +647,9 @@ impl PumpkinApp {
                     ui.label("Tab"); ui.label("Hide / show side panel"); ui.end_row();
                     ui.label("Ctrl+P"); ui.label("Play / stop movie (HDF5 only)"); ui.end_row();
                     ui.label("Ctrl+R"); ui.label("Toggle resolution rings"); ui.end_row();
-                    ui.label("Ctrl+Z"); ui.label("Undo mask brush stroke (Eiger Tools)"); ui.end_row();
+                    if self.eiger_tools_enabled {
+                        ui.label("Ctrl+Z"); ui.label("Undo mask brush stroke (Eiger Tools)"); ui.end_row();
+                    }
                     ui.label("F11"); ui.label("Toggle fullscreen"); ui.end_row();
                     ui.label("?"); ui.label("Show this help"); ui.end_row();
                     ui.label("Hold F + left-drag"); ui.label("Adjust contrast (Foreground)"); ui.end_row();
@@ -1127,7 +1134,7 @@ impl PumpkinApp {
 
     /// True while the Eiger Tools section is selected and unlocked.
     fn tools_open(&self) -> bool {
-        self.active_panel == 2 && self.tools_lock.is_unlocked()
+        self.eiger_tools_enabled && self.active_panel == 2 && self.tools_lock.is_unlocked()
     }
 
     /// Draw a styled accordion header. Returns true if it was clicked.
@@ -1513,17 +1520,19 @@ impl PumpkinApp {
         }
         } // end active_panel == 1
 
-        // -- Eiger Tools --
-        if Self::accordion_header(ui, "Eiger Tools", self.active_panel == 2) { self.active_panel = 2; }
-        if self.tools_open() {
-            self.mask_editor.show(ui, &self.dcu_url);
-            ui.add_space(4.0);
-            if ui.button("Lock").on_hover_text("Require the password again (edits are kept)").clicked() {
-                self.tools_lock.lock();
-                self.mask_editor.cancel_confirm();
+        // -- Eiger Tools (only when a DCU URL is configured) --
+        if self.eiger_tools_enabled {
+            if Self::accordion_header(ui, "Eiger Tools", self.active_panel == 2) { self.active_panel = 2; }
+            if self.tools_open() {
+                self.mask_editor.show(ui, &self.dcu_url);
+                ui.add_space(4.0);
+                if ui.button("Lock").on_hover_text("Require the password again (edits are kept)").clicked() {
+                    self.tools_lock.lock();
+                    self.mask_editor.cancel_confirm();
+                }
+            } else if self.active_panel == 2 {
+                self.tools_lock.show(ui);
             }
-        } else if self.active_panel == 2 {
-            self.tools_lock.show(ui);
         }
 
         // -- Data browser --
