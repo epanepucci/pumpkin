@@ -2560,7 +2560,7 @@ impl eframe::App for PumpkinApp {
                 self.last_location = Some(parent.to_path_buf());
                 self.save_last_location();
             }
-            if let Err(e) = self.load_hdf5_master(&path) {
+            if let Err(e) = self.load_image_file(&path) {
                 eprintln!("Data browser: failed to open {}: {e}", path.display());
             }
         }

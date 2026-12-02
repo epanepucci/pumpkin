@@ -131,7 +131,32 @@ resolution = 3.669
 
 The side panel includes a hierarchical file browser for navigating beamline proposal archives. It discovers proposals by running `id -nG` and matching OS group names, then lazily loads the directory tree as the user expands nodes.
 
-The browser layout is fully configurable via `[data_browser]` in `config.toml`. If the section is omitted, it defaults to the BioMAX layout at MAX IV.
+The browser layout is set with either a one-line `[browser]` pattern (below) or the older `[data_browser]` section. If both are present, `[browser]` is used.
+
+### Pattern layout (`[browser]`)
+
+```toml
+[browser]
+pattern = "/data/{staff,visitors,proprietary}/{biomax,micromax}/{group:*-proposal}/{date}/raw/{acronym}/"
+files                = ["*_master.h5", "*.cbf"]  # scan file names (default)
+search_depth         = 2    # folders below the last part searched for scans (default 2)
+recent_monitored_max = 20   # "Recent scans" files remembered (default 20; 0 = none)
+```
+
+Each part of the pattern between `/` is one of:
+
+| Part | Meaning |
+|---|---|
+| `data`, `raw` | A fixed folder, entered without showing it in the tree. |
+| `{a,b,c}` | Any of these folders (only before the first `{name}` part). When more than one exists, the tree shows one entry per location, e.g. `visitors/biomax`. |
+| `{group:GLOB}` | Optional, and then the first `{...}` part: the proposal folder. Your OS groups (`id -nG`) are matched against GLOB, which has exactly one `*`; the part matched by `*` is the folder name: group `20240001-proposal` → folder `20240001`. |
+| `{name}` / `{name:GLOB}` | A level of the tree listing the folders found there (only those matching GLOB, if given). `{date}` lists only `YYYYMMDD` folders, newest first. |
+
+The example gives the tree proposal → date → acronym → scans, gathered from all six staff/visitors/proprietary × biomax/micromax folders. Folder names in the pattern are matched exactly.
+
+Without `{group:...}` there are no proposals: a "Data folders" heading replaces "My proposals" and lists the folders the pattern names. `pattern = "/home/raw/"` simply shows the scans under `/home/raw` (up to `search_depth` folders deep), and `pattern = "/data/{biomax,micromax}/{date}/{sample}"` shows biomax and micromax, each with its dates and samples. A pattern that can't be used is reported in the "My proposals" heading.
+
+### Detailed layout (`[data_browser]`)
 
 ### How it works
 

@@ -3,6 +3,7 @@ mod bookmarks;
 mod cbf_loader;
 mod config;
 mod contrast;
+mod browse_pattern;
 mod data_browser;
 mod dozor;
 mod png_export;
@@ -260,7 +261,19 @@ fn main() -> anyhow::Result<()> {
     let splash_folder = cfg.splash_folder.clone();
     let ui_scale = cfg.ui_scale;
     let tools_password_hash = cfg.eiger_tools_password_hash.clone();
-    let data_browser_cfg = cfg.data_browser.clone();
+    let data_browser_cfg = match &cfg.browser {
+        Some(browser) => {
+            if cfg.data_browser.is_some() {
+                eprintln!("Warning: config has both [browser] and [data_browser]; using [browser]");
+            }
+            let c = browser.to_data_browser_config();
+            if let Some(e) = &c.error {
+                eprintln!("Warning: {e}");
+            }
+            Some(c)
+        }
+        None => cfg.data_browser.clone(),
+    };
 
     eframe::run_native(
         "pumpkin",
