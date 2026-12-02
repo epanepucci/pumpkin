@@ -1536,24 +1536,24 @@ impl PumpkinApp {
             }
         }
 
-
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.label(format!("Uptime {}", Self::format_uptime(self.start_time.elapsed())));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.link("Help (?)").clicked() {
-                        self.show_help = true;
-                    }
-                    if ui.link("Actions…").clicked() {
-                        self.show_actions = true;
-                    }
-                });
-            });
-            ui.separator();
-        });
-
         panel_action
+    }
+
+    /// Uptime, Actions and Help links, pinned to the bottom of the side panel.
+    fn show_panel_footer(&mut self, ui: &mut Ui) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(format!("Uptime {}", Self::format_uptime(self.start_time.elapsed())));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.link("Help (?)").clicked() {
+                    self.show_help = true;
+                }
+                if ui.link("Actions…").clicked() {
+                    self.show_actions = true;
+                }
+            });
+        });
+        ui.add_space(4.0);
     }
 
     fn show_viewport(&mut self, ctx: &Context, ui: &mut Ui) {
@@ -2536,6 +2536,11 @@ impl eframe::App for PumpkinApp {
 
         let mut browser_file: Option<std::path::PathBuf> = None;
         SidePanel::left("left_panel").resizable(true).default_width(240.0).show_animated(ctx, self.show_panel, |ui| {
+            // The footer panel is laid out first so it keeps its space at the bottom
+            // and the sections scroll above it, however many of them are open.
+            egui::TopBottomPanel::bottom("left_panel_footer").show_inside(ui, |ui| {
+                self.show_panel_footer(ui);
+            });
             ScrollArea::vertical().show(ui, |ui| {
                 browser_file = self.show_left_panel(ui);
             });
@@ -2554,5 +2559,38 @@ impl eframe::App for PumpkinApp {
         CentralPanel::default().show(ctx, |ui| {
             self.show_viewport(ctx, ui);
         });
+    }
+}
+
+#[cfg(test)]
+mod footer_layout_tests {
+    use egui::{ScrollArea, SidePanel};
+
+    /// The side panel layout used in `update`: a bottom footer panel inside the side
+    /// panel, then a scroll area. The footer must stay on screen however tall the
+    /// sections above it are.
+    #[test]
+    fn footer_stays_visible_with_tall_content() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let mut footer_rect = None;
+        for _ in 0..3 {
+            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                SidePanel::left("left_panel").show(ctx, |ui| {
+                    egui::TopBottomPanel::bottom("left_panel_footer").show_inside(ui, |ui| {
+                        footer_rect = Some(ui.label("Uptime 0:00").rect);
+                    });
+                    ScrollArea::vertical().show(ui, |ui| {
+                        for i in 0..200 {
+                            ui.label(format!("section row {i}"));
+                        }
+                    });
+                });
+            });
+        }
+        let r = footer_rect.unwrap();
+        assert!(screen.contains_rect(r), "footer {r:?} is off screen");
+        assert!(r.bottom() > screen.bottom() - 40.0, "footer {r:?} is not at the bottom");
     }
 }
