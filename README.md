@@ -103,6 +103,11 @@ splash_folder                  = "/path/to/splash-images"   # random PNG shown w
 [contrast]
 colormap = "Inferno"   # Standard | Grayscale | Inferno | Rocket | Heat
 
+[projections]          # intensity profiles under and right of the image (Ctrl+I)
+enabled = false        # shown at startup
+log     = false        # logarithmic scale
+mean    = false        # mean of each column/row instead of the sum
+
 [resolution_rings]
 enabled      = true
 color        = [0, 200, 255, 200]   # [R, G, B, A]  0–255

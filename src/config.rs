@@ -97,11 +97,29 @@ pub struct Config {
     pub resolution_rings: RingConfig,
     #[serde(alias = "beam-center")]
     pub beam_center: BeamCenterConfig,
+    /// Intensity profiles under and to the right of the image.
+    pub projections: ProjectionsConfig,
     /// Explicit ring definitions. When present, supersedes the built-in defaults.
     /// Each entry requires `resolution` (d-spacing in Å) and optionally `label`.
     pub rings: Option<Vec<RingEntry>>,
     #[serde(alias = "data-browser")]
     pub data_browser: Option<DataBrowserConfig>,
+}
+
+/// Intensity profiles plotted under (columns) and to the right of (rows) the image.
+///
+/// ```toml
+/// [projections]
+/// enabled = true    # shown at startup (default false; Ctrl+I toggles)
+/// log     = false   # logarithmic scale
+/// mean    = false   # mean of each column/row instead of the sum
+/// ```
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct ProjectionsConfig {
+    pub enabled: Option<bool>,
+    pub log: Option<bool>,
+    pub mean: Option<bool>,
 }
 
 /// One explicit resolution ring from the config file.

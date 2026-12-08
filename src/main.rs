@@ -14,6 +14,7 @@ mod image_render;
 mod line_profile;
 mod mask_api;
 mod mask_editor;
+mod projections;
 mod monitor;
 mod monitor_prefetch;
 mod recent_files;
@@ -235,6 +236,9 @@ fn main() -> anyhow::Result<()> {
     if let Some(r) = cfg.loupe_radius {
         overlays.loupe_radius = r;
     }
+    overlays.show_projections = cfg.projections.enabled.unwrap_or(false);
+    overlays.projections_log = cfg.projections.log.unwrap_or(false);
+    overlays.projections_mean = cfg.projections.mean.unwrap_or(false);
 
     // Build a tokio runtime and run it in a background thread so that async
     // monitor polling coexists with the egui event loop on the main thread.

@@ -103,6 +103,8 @@ pub struct PumpkinApp {
 
     /// Cached histogram counts. Invalidated when frame, saturation, or bin count changes.
     histogram_cache: Option<(usize, u16, usize, Vec<u32>)>, // (frame_ptr, saturation, n_bins, counts)
+    /// Intensity profiles of the visible region, with what they were computed from.
+    projections_cache: Option<(ProjectionsKey, crate::projections::Projections)>,
 
     // goto a given frame by number
     show_goto_frame: bool,
@@ -260,6 +262,7 @@ impl PumpkinApp {
             saturation_override_value: 32767,
             file_saturation_value: None,
             histogram_cache: None,
+            projections_cache: None,
             show_goto_frame: false,
             goto_frame_input: "0".to_string(),
             goto_frame_needs_focus: false,
@@ -647,6 +650,7 @@ impl PumpkinApp {
                     ui.label("Tab"); ui.label("Hide / show side panel"); ui.end_row();
                     ui.label("Ctrl+P"); ui.label("Play / stop movie (HDF5 only)"); ui.end_row();
                     ui.label("Ctrl+R"); ui.label("Toggle resolution rings"); ui.end_row();
+                    ui.label("Ctrl+I"); ui.label("Toggle intensity profiles"); ui.end_row();
                     if self.eiger_tools_enabled {
                         ui.label("Ctrl+Z"); ui.label("Undo mask brush stroke (Eiger Tools)"); ui.end_row();
                     }
@@ -1344,6 +1348,17 @@ impl PumpkinApp {
         }
 
         ui.separator();
+        ui.heading("Profiles");
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.overlays.show_projections, "Show")
+                .on_hover_text("Plot each pixel column's intensity under the image and each row's to its right, for the visible region (Ctrl+I)");
+            ui.checkbox(&mut self.overlays.projections_log, "Log")
+                .on_hover_text("Logarithmic profile scale");
+            ui.checkbox(&mut self.overlays.projections_mean, "Mean")
+                .on_hover_text("Mean of each column/row instead of the sum");
+        });
+
+        ui.separator();
         ui.heading("Contrast");
         let (run_auto, run_region) = ui.horizontal(|ui| {
             ui.checkbox(&mut self.contrast.auto, "Auto")
@@ -1576,9 +1591,31 @@ impl PumpkinApp {
             total_rect
         };
 
+        // Intensity profiles take a strip under and to the right of the image.
+        let s = crate::projections::PLOT_SIZE;
+        let profiles = self.overlays.show_projections
+            && self.frame.is_some()
+            && available.width() > 3.0 * s
+            && available.height() > 3.0 * s;
+        let (available, profile_rects) = if profiles {
+            let image = egui::Rect::from_min_max(available.min, available.max - egui::vec2(s, s));
+            let bottom = egui::Rect::from_min_max(egui::pos2(image.min.x, image.max.y), egui::pos2(image.max.x, available.max.y));
+            let right = egui::Rect::from_min_max(egui::pos2(image.max.x, image.min.y), egui::pos2(available.max.x, image.max.y));
+            (image, Some((bottom, right)))
+        } else {
+            (available, None)
+        };
+
         self.last_viewport_rect = available;
         let response = ui.allocate_rect(available, egui::Sense::click_and_drag());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, "Detector image viewport"));
+        if let Some((bottom, right)) = profile_rects {
+            let corner = egui::Rect::from_min_max(right.left_bottom(), bottom.right_bottom() + egui::vec2(s, 0.0));
+            for (rect, label) in [(bottom, "Column intensity profile"), (right, "Row intensity profile"), (corner, "Profile scale")] {
+                ui.allocate_rect(rect, egui::Sense::hover())
+                    .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, label));
+            }
+        }
 
         // Allocate the chart area now so egui accounts for it in the layout.
         let chart_response = if chart_visible {
@@ -1775,6 +1812,40 @@ impl PumpkinApp {
 
         // Draw overlays.
         viewport::draw_overlays(&painter, &self.view, available, frame, &self.overlays);
+
+        if let Some((bottom, right)) = profile_rects {
+            let region = crate::projections::visible_region(&self.view, available, frame.width, frame.height);
+            let key = ProjectionsKey {
+                frame: Arc::as_ptr(frame) as usize,
+                generation: self.frame_generation,
+                region,
+                saturation: self.effective_saturation(),
+                mean: self.overlays.projections_mean,
+            };
+            if self.projections_cache.as_ref().is_none_or(|(k, _)| *k != key) {
+                let (x0, x1, y0, y1) = region;
+                let p = crate::projections::compute(frame, x0, x1, y0, y1, key.saturation, key.mean);
+                self.projections_cache = Some((key, p));
+            }
+            let hover = response.hover_pos().and_then(|pos| {
+                let img = self.view.screen_to_image(pos, available.min);
+                (img.x >= 0.0 && img.y >= 0.0 && img.x < frame.width as f32 && img.y < frame.height as f32)
+                    .then(|| (img.x as usize, img.y as usize))
+            });
+            if let Some((_, p)) = &self.projections_cache {
+                crate::projections::draw(
+                    ui.painter(),
+                    p,
+                    &self.view,
+                    available.min,
+                    bottom,
+                    right,
+                    self.overlays.projections_log,
+                    self.overlays.projections_mean,
+                    hover,
+                );
+            }
+        }
         self.draw_series_name_overlay(ui, available, frame);
 
         if brush_active {
@@ -2246,6 +2317,7 @@ impl eframe::App for PumpkinApp {
         let movie_shortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::P);
         let undo_shortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
         let rings_shortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::R);
+        let projections_shortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::I);
 
         // Movie mode never runs without an HDF5 series, nor against the live monitor
         // display — but a remote-started movie is allowed to keep playing while
@@ -2256,6 +2328,9 @@ impl eframe::App for PumpkinApp {
         }
         if ctx.input_mut(|i| i.consume_shortcut(&rings_shortcut)) {
             self.overlays.show_resolution_rings = !self.overlays.show_resolution_rings;
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&projections_shortcut)) {
+            self.overlays.show_projections = !self.overlays.show_projections;
         }
         if ctx.input_mut(|i| i.consume_shortcut(&movie_shortcut)) {
             self.toggle_movie();
@@ -2602,4 +2677,14 @@ mod footer_layout_tests {
         assert!(screen.contains_rect(r), "footer {r:?} is off screen");
         assert!(r.bottom() > screen.bottom() - 40.0, "footer {r:?} is not at the bottom");
     }
+}
+
+/// What the cached intensity profiles were computed from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ProjectionsKey {
+    frame: usize,
+    generation: u64,
+    region: (usize, usize, usize, usize),
+    saturation: u16,
+    mean: bool,
 }

@@ -271,6 +271,13 @@ pub struct OverlaySettings {
     /// Half-width (in source pixels) of the loupe region shown when Z is held.
     /// The loupe covers `loupe_radius * 2` × `loupe_radius * 2` pixels. Default 10.
     pub loupe_radius: u32,
+
+    /// Intensity profiles under and to the right of the image.
+    pub show_projections: bool,
+    /// Logarithmic profile scale.
+    pub projections_log: bool,
+    /// Profiles show the mean of each column/row rather than the sum.
+    pub projections_mean: bool,
 }
 
 impl Default for OverlaySettings {
@@ -290,6 +297,9 @@ impl Default for OverlaySettings {
             ring_font_scale: 1.0,
             hover_tooltip_offset: egui::Vec2::new(20.0, 20.0),
             loupe_radius: 4,
+            show_projections: false,
+            projections_log: false,
+            projections_mean: false,
         }
     }
 }
