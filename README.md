@@ -136,7 +136,50 @@ resolution = 3.669
 
 The side panel includes a hierarchical file browser for navigating beamline proposal archives. It discovers proposals by running `id -nG` and matching OS group names, then lazily loads the directory tree as the user expands nodes.
 
-The browser layout is fully configurable via `[data_browser]` in `config.toml`. If the section is omitted, it defaults to the BioMAX layout at MAX IV.
+The browser layout is set with either a one-line `[browser]` pattern (below) or the older `[data_browser]` section. If both are present, `[browser]` is used.
+
+### Pattern layout (`[browser]`)
+
+```toml
+[browser]
+pattern = "/data/{visitors,proprietary}/{biomax,micromax}/{group:*-proposal}/{date}/raw/{project}/"
+depth                = 2    # folders below the last part searched for scans (default 2)
+files                = ["*_master.h5", "*.cbf"]  # scan file names (default)
+recent_monitored_max = 20   # "Recent scans" files remembered (default 20; 0 = none)
+```
+
+Each part of the pattern between `/` is one of:
+
+| Part | Meaning |
+|---|---|
+| `data`, `raw` | A fixed folder, entered without showing it in the tree. |
+| `{a,b,c}` | Any of these folders (only before the first `{name}` part). The **last** such part gives the top level of the tree, one entry per alternative (`biomax`, `micromax`). Earlier ones are **merged**: each entry searches all of them, and folders with the same name in several of them are one row. |
+| `{group:GLOB}` | Optional, and then the first `{...}` part: the proposal folder. Your OS groups (`id -nG`) are matched against GLOB, which has exactly one `*`; the part matched by `*` is the folder name: group `20170251-proposal` → folder `20170251`. Only proposals with a folder are listed. |
+| `{name}` / `{name:GLOB}` | A level of the tree listing the folders found there (only those matching GLOB, if given). `{date}` lists only `YYYYMMDD` folders, newest first. |
+
+`depth` (or `search_depth`) is how many folders below the last part are searched for scans. Folder names in the pattern are matched exactly. A pattern that can't be used is reported under "My proposals".
+
+The example above, for a member of group `20170251-proposal`, searches `/data/{visitors,proprietary}/{biomax,micromax}/20170251/` and shows:
+
+```
+My proposals
+├── biomax              ← visitors/biomax + proprietary/biomax
+│   └── 20170251
+│       ├── 20240415    ← date
+│       │   └── project_n
+│       │       └── scans…
+│       └── 20240301    ← same date in both locations: one row
+│           ├── project_1
+│           └── project_2
+└── micromax
+    └── …
+```
+
+With `pattern = ".../{group:*-proposal}/{date}/"` and `depth = 5`, the scans are listed directly under each date.
+
+Without `{group:...}` there are no proposals and the pattern's first level is the top level: `pattern = "/home/raw/{folders}"` lists each folder of `/home/raw` with its scans, and `pattern = "/home/raw/"` lists the scans under `/home/raw`.
+
+### Detailed layout (`[data_browser]`)
 
 ### How it works
 
