@@ -4,12 +4,15 @@
 //! [browser]
 //! pattern = "/data/{staff,visitors,proprietary}/{biomax,micromax}/{group:*-proposal}/{date}/raw/{acronym}/"
 //! files   = ["*_master.h5", "*.cbf"]   # default
+//! depth   = 2                           # alias of search_depth (default 2)
 //! ```
 //!
 //! Each `/`-separated part of the pattern is one of:
 //! - fixed text (`data`, `raw`): a folder that is entered without showing it in the tree;
-//! - `{a,b,c}`: any of these folders. Only allowed before the first `{name}` part; the
-//!   tree shows one entry per location when there is more than one;
+//! - `{a,b,c}`: any of these folders. Only allowed before the first `{name}` part. The
+//!   last such part groups the tree: one top-level node per alternative (e.g. per
+//!   beamline). Earlier ones are merged: each node searches all of them, and folders
+//!   with the same name in several of them (a date, a project) are one row;
 //! - `{group:GLOB}` (optional, and then the first `{...}` part): the proposal folder,
 //!   listed under "My proposals". The user's OS groups (`id -nG`) are matched
 //!   against GLOB, which holds exactly one `*`; the part matched by `*` is the folder
@@ -18,9 +21,10 @@
 //!   (only those matching GLOB, if given). `{date}` keeps only `YYYYMMDD` folders and
 //!   lists the newest first.
 //!
-//! Scans are searched for below the last part, `search_depth` folders deep. Without a
-//! `{group}` there are no proposals: the browser lists the folders the pattern names,
-//! so `pattern = "/home/raw/"` simply browses the scans under `/home/raw`.
+//! Scans are searched for below the last part, `depth` folders deep. Without a
+//! `{group}` there are no proposals: "My proposals" lists the pattern's first level
+//! directly, so `pattern = "/home/raw/{folders}"` shows each folder of `/home/raw`
+//! with its scans, and `pattern = "/home/raw/"` the scans under `/home/raw`.
 
 use std::path::PathBuf;
 
@@ -33,6 +37,7 @@ pub struct BrowserConfig {
     /// File name globs that identify scans.
     pub files: Vec<String>,
     /// How many folders below the last pattern part to search for scans.
+    #[serde(alias = "depth")]
     pub search_depth: usize,
     /// How many files the "Recent scans" list keeps. Default 20; 0 keeps none.
     pub recent_monitored_max: usize,
@@ -90,13 +95,9 @@ impl BrowserConfig {
                 Part::Literal(s) => roots.into_iter().map(|(l, p)| (l, p.join(s))).collect(),
                 Part::Choice(alts) => roots
                     .into_iter()
-                    .flat_map(|(l, p)| {
-                        alts.iter().map(move |a| {
-                            let mut l = l.clone();
-                            l.push(a.clone());
-                            (l, p.join(a))
-                        })
-                    })
+                    // The last choice names the root's group (its beamline);
+                    // earlier choices are merged, so they don't label it.
+                    .flat_map(|(_, p)| alts.iter().map(move |a| (vec![a.clone()], p.join(a))))
                     .collect(),
                 Part::Var { .. } => unreachable!(),
             };
@@ -251,12 +252,12 @@ mod tests {
         assert_eq!(c.error, None);
         let roots: Vec<_> = c.proposal_source.roots.iter().map(|(l, p)| (l.as_str(), p.to_str().unwrap())).collect();
         assert_eq!(roots, vec![
-            ("staff/biomax", "/data/staff/biomax"),
-            ("staff/micromax", "/data/staff/micromax"),
-            ("visitors/biomax", "/data/visitors/biomax"),
-            ("visitors/micromax", "/data/visitors/micromax"),
-            ("proprietary/biomax", "/data/proprietary/biomax"),
-            ("proprietary/micromax", "/data/proprietary/micromax"),
+            ("biomax", "/data/staff/biomax"),
+            ("micromax", "/data/staff/micromax"),
+            ("biomax", "/data/visitors/biomax"),
+            ("micromax", "/data/visitors/micromax"),
+            ("biomax", "/data/proprietary/biomax"),
+            ("micromax", "/data/proprietary/micromax"),
         ]);
         let src = &c.proposal_source;
         assert_eq!(src.proposal_from_group("20240001-proposal").as_deref(), Some("20240001"));
@@ -269,6 +270,13 @@ mod tests {
         assert_eq!((acronym.label.as_str(), acronym.subdir.as_str(), acronym.date_only), ("acronyms", "raw", false));
         assert_eq!(c.datasets.subdir, "");
         assert_eq!(c.datasets.globs(), vec!["*_master.h5", "*.cbf"]);
+    }
+
+    #[test]
+    fn depth_is_an_alias_of_search_depth() {
+        let b: BrowserConfig = toml::from_str("pattern = \"/x/{group:*-p}\"\ndepth = 5").unwrap();
+        assert_eq!(b.search_depth, 5);
+        assert_eq!(b.to_data_browser_config().datasets.search_depth, 5);
     }
 
     #[test]

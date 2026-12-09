@@ -137,9 +137,9 @@ The browser layout is set with either a one-line `[browser]` pattern (below) or 
 
 ```toml
 [browser]
-pattern = "/data/{staff,visitors,proprietary}/{biomax,micromax}/{group:*-proposal}/{date}/raw/{acronym}/"
+pattern = "/data/{visitors,proprietary}/{biomax,micromax}/{group:*-proposal}/{date}/raw/{project}/"
+depth                = 2    # folders below the last part searched for scans (default 2)
 files                = ["*_master.h5", "*.cbf"]  # scan file names (default)
-search_depth         = 2    # folders below the last part searched for scans (default 2)
 recent_monitored_max = 20   # "Recent scans" files remembered (default 20; 0 = none)
 ```
 
@@ -148,13 +148,31 @@ Each part of the pattern between `/` is one of:
 | Part | Meaning |
 |---|---|
 | `data`, `raw` | A fixed folder, entered without showing it in the tree. |
-| `{a,b,c}` | Any of these folders (only before the first `{name}` part). When more than one exists, the tree shows one entry per location, e.g. `visitors/biomax`. |
-| `{group:GLOB}` | Optional, and then the first `{...}` part: the proposal folder. Your OS groups (`id -nG`) are matched against GLOB, which has exactly one `*`; the part matched by `*` is the folder name: group `20240001-proposal` → folder `20240001`. |
+| `{a,b,c}` | Any of these folders (only before the first `{name}` part). The **last** such part gives the top level of the tree, one entry per alternative (`biomax`, `micromax`). Earlier ones are **merged**: each entry searches all of them, and folders with the same name in several of them are one row. |
+| `{group:GLOB}` | Optional, and then the first `{...}` part: the proposal folder. Your OS groups (`id -nG`) are matched against GLOB, which has exactly one `*`; the part matched by `*` is the folder name: group `20170251-proposal` → folder `20170251`. Only proposals with a folder are listed. |
 | `{name}` / `{name:GLOB}` | A level of the tree listing the folders found there (only those matching GLOB, if given). `{date}` lists only `YYYYMMDD` folders, newest first. |
 
-The example gives the tree proposal → date → acronym → scans, gathered from all six staff/visitors/proprietary × biomax/micromax folders. Folder names in the pattern are matched exactly.
+`depth` (or `search_depth`) is how many folders below the last part are searched for scans. Folder names in the pattern are matched exactly. A pattern that can't be used is reported under "My proposals".
 
-Without `{group:...}` there are no proposals: a "Data folders" heading replaces "My proposals" and lists the folders the pattern names. `pattern = "/home/raw/"` simply shows the scans under `/home/raw` (up to `search_depth` folders deep), and `pattern = "/data/{biomax,micromax}/{date}/{sample}"` shows biomax and micromax, each with its dates and samples. A pattern that can't be used is reported in the "My proposals" heading.
+The example above, for a member of group `20170251-proposal`, searches `/data/{visitors,proprietary}/{biomax,micromax}/20170251/` and shows:
+
+```
+My proposals
+├── biomax              ← visitors/biomax + proprietary/biomax
+│   └── 20170251
+│       ├── 20240415    ← date
+│       │   └── project_n
+│       │       └── scans…
+│       └── 20240301    ← same date in both locations: one row
+│           ├── project_1
+│           └── project_2
+└── micromax
+    └── …
+```
+
+With `pattern = ".../{group:*-proposal}/{date}/"` and `depth = 5`, the scans are listed directly under each date.
+
+Without `{group:...}` there are no proposals and the pattern's first level is the top level: `pattern = "/home/raw/{folders}"` lists each folder of `/home/raw` with its scans, and `pattern = "/home/raw/"` lists the scans under `/home/raw`.
 
 ### Detailed layout (`[data_browser]`)
 

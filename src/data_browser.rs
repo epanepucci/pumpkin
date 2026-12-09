@@ -5,7 +5,7 @@ use hdf5_metno as hdf5;
 
 use crate::bookmarks::Bookmarks;
 use crate::browse_pattern::glob_match;
-use crate::config::{DataBrowserConfig, DatasetConfig, LevelConfig, ProposalSource};
+use crate::config::{DataBrowserConfig, DatasetConfig, ProposalSource};
 use crate::recent_files::{self, RecentMonitored};
 
 // ─── Proposal cache ───────────────────────────────────────────────────────────
@@ -184,50 +184,84 @@ fn rd_f64(f: &hdf5::File, path: &str) -> Option<f64> {
 
 // ─── Background loaders ───────────────────────────────────────────────────────
 
-/// Load one level of directory nodes under `parent_path`, applying `level_cfg`.
-/// `level` is the index of `level_cfg` in the config's levels.
-fn bg_load_level(parent_path: PathBuf, level_cfg: LevelConfig, level: usize) -> Result<Vec<TreeNode>, String> {
-    let search_root = if level_cfg.subdir.is_empty() {
-        parent_path.clone()
-    } else {
-        parent_path.join(&level_cfg.subdir)
-    };
+/// What a tree node's children are.
+#[derive(Clone)]
+enum ChildKind {
+    /// The user's proposals with a folder under the node's paths.
+    Proposals(Vec<String>),
+    /// The folders of `cfg.levels[i]`.
+    Level(usize),
+    /// Scan files.
+    Datasets,
+    /// Built up front (the beamline nodes of the root).
+    Fixed,
+}
 
-    let dirs = list_subdirs(&search_root)?;
+/// What comes below `cfg.levels[level - 1]` (or below proposals, for `level` 0).
+fn kind_at(level: usize, cfg: &DataBrowserConfig) -> ChildKind {
+    if level < cfg.levels.len() { ChildKind::Level(level) } else { ChildKind::Datasets }
+}
 
-    let mut nodes: Vec<TreeNode> = dirs
-        .into_iter()
-        .filter(|p| {
-            let Some(n) = p.file_name().and_then(|n| n.to_str()) else { return false };
-            let date_ok = !level_cfg.date_only
-                || (n.len() == level_cfg.date_dir_len && n.bytes().all(|b| b.is_ascii_digit()));
-            date_ok && level_cfg.name_glob.as_deref().is_none_or(|g| glob_match(g, n))
-        })
-        .map(|p| {
-            let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            TreeNode::new(name, p, level + 1)
-        })
-        .collect();
-
-    if level_cfg.sort_desc {
-        nodes.sort_by(|a, b| b.name.cmp(&a.name));
+/// Folders of `cfg.levels[level]` under every one of `paths`, merged by name: a
+/// folder found under several paths is one node holding all of them.
+fn bg_load_level(paths: Vec<PathBuf>, cfg: DataBrowserConfig, level: usize) -> Result<Vec<TreeNode>, String> {
+    let level_cfg = &cfg.levels[level];
+    let mut by_name: std::collections::BTreeMap<String, Vec<PathBuf>> = Default::default();
+    let mut errors = Vec::new();
+    let mut listed = 0;
+    for parent in &paths {
+        let search_root = if level_cfg.subdir.is_empty() { parent.clone() } else { parent.join(&level_cfg.subdir) };
+        match list_subdirs(&search_root) {
+            Ok(dirs) => {
+                listed += 1;
+                for d in dirs {
+                    let Some(n) = d.file_name().and_then(|n| n.to_str()) else { continue };
+                    let date_ok = !level_cfg.date_only
+                        || (n.len() == level_cfg.date_dir_len && n.bytes().all(|b| b.is_ascii_digit()));
+                    if date_ok && level_cfg.name_glob.as_deref().is_none_or(|g| glob_match(g, n)) {
+                        by_name.entry(n.to_string()).or_default().push(d);
+                    }
+                }
+            }
+            Err(e) => errors.push(e),
+        }
     }
-    // dirs are already sorted ascending from list_subdirs; only sort again for desc.
-
+    // One merged location lacking the folder is normal; all of them failing is not.
+    if listed == 0 && !errors.is_empty() {
+        return Err(errors.join("; "));
+    }
+    let next = kind_at(level + 1, &cfg);
+    let mut nodes: Vec<TreeNode> =
+        by_name.into_iter().map(|(name, paths)| TreeNode::new(name, paths, next.clone())).collect();
+    if level_cfg.sort_desc {
+        nodes.reverse();
+    }
     Ok(nodes)
 }
 
-fn bg_load_datasets(leaf_path: PathBuf, cfg: DatasetConfig) -> Result<DatasetList, String> {
-    let search_root = if cfg.subdir.is_empty() {
-        leaf_path.clone()
-    } else {
-        leaf_path.join(&cfg.subdir)
-    };
+/// The proposals (newest first) that have a folder under any of `paths`, each holding
+/// all its folders.
+fn bg_load_proposals(paths: Vec<PathBuf>, mut numbers: Vec<String>, cfg: DataBrowserConfig) -> Result<Vec<TreeNode>, String> {
+    numbers.sort_by(|a, b| b.cmp(a));
+    let next = kind_at(0, &cfg);
+    Ok(numbers
+        .into_iter()
+        .filter_map(|number| {
+            let found: Vec<PathBuf> = paths.iter().map(|p| p.join(&number)).filter(|p| p.is_dir()).collect();
+            (!found.is_empty()).then(|| TreeNode::new(number, found, next.clone()))
+        })
+        .collect())
+}
 
+/// Scan files up to `cfg.search_depth` folders below any of `paths`, by name.
+fn bg_load_datasets(paths: Vec<PathBuf>, cfg: DatasetConfig) -> Result<DatasetList, String> {
     let globs = cfg.globs();
     let mut masters = Vec::new();
-    find_master_files(&search_root, cfg.search_depth, &globs, &mut masters);
-    masters.sort();
+    for leaf in &paths {
+        let search_root = if cfg.subdir.is_empty() { leaf.clone() } else { leaf.join(&cfg.subdir) };
+        find_master_files(&search_root, cfg.search_depth, &globs, &mut masters);
+    }
+    masters.sort_by(|a, b| a.file_name().cmp(&b.file_name()).then_with(|| a.cmp(b)));
 
     let (tx, rx) = mpsc::channel();
     let meta_paths = masters.clone();
@@ -265,24 +299,6 @@ fn scan_name<'a>(file: &'a str, globs: &[String]) -> &'a str {
         .filter_map(|g| g.strip_prefix('*').filter(|t| !t.contains(['*', '?']) && t.len() > ext_len))
         .find_map(|tail| file.strip_suffix(tail).filter(|s| !s.is_empty()))
         .unwrap_or(file)
-}
-
-/// Background: the proposal's folders under every root that has one. With exactly
-/// one, its first level is listed directly; with several, one node per location.
-fn bg_load_locations(roots: Vec<(String, PathBuf)>, number: String, cfg: DataBrowserConfig) -> Result<Vec<TreeNode>, String> {
-    let found: Vec<(String, PathBuf)> = roots
-        .iter()
-        .map(|(label, root)| (label.clone(), root.join(&number)))
-        .filter(|(_, p)| p.is_dir())
-        .collect();
-    match found.as_slice() {
-        [] => Err(format!(
-            "No folder {number} in {}",
-            roots.iter().map(|(_, r)| r.display().to_string()).collect::<Vec<_>>().join(", ")
-        )),
-        [(_, path)] if !cfg.levels.is_empty() => bg_load_level(path.clone(), cfg.levels[0].clone(), 0),
-        _ => Ok(found.into_iter().map(|(label, path)| TreeNode::new(label, path, 0)).collect()),
-    }
 }
 
 // ─── Tree nodes ───────────────────────────────────────────────────────────────
@@ -339,30 +355,34 @@ enum NodeChildren {
     Datasets(Async<DatasetList>),
 }
 
+/// A row of the tree. `paths` are the folders it stands for: one per merged location
+/// (e.g. the same date under visitors/ and proprietary/).
 struct TreeNode {
     name: String,
-    path: PathBuf,
-    /// Index in `cfg.levels` of this node's children; past the end means its
-    /// children are scans.
-    child_level: usize,
+    paths: Vec<PathBuf>,
+    child: ChildKind,
     open: bool,
     child_filter: String,
     children: NodeChildren,
 }
 
 impl TreeNode {
-    fn new(name: String, path: PathBuf, child_level: usize) -> Self {
-        Self {
-            name,
-            path,
-            child_level,
-            open: false,
-            child_filter: String::new(),
-            children: NodeChildren::Levels(Async::Idle),
-        }
+    fn new(name: String, paths: Vec<PathBuf>, child: ChildKind) -> Self {
+        let children = match child {
+            ChildKind::Datasets => NodeChildren::Datasets(Async::Idle),
+            _ => NodeChildren::Levels(Async::Idle),
+        };
+        Self { name, paths, child, open: false, child_filter: String::new(), children }
     }
 
-    /// Called when the node is first opened: starts listing its children.
+    /// A node whose children are already known.
+    fn with_children(name: String, children: Vec<TreeNode>) -> Self {
+        let mut node = Self::new(name, Vec::new(), ChildKind::Fixed);
+        node.children = NodeChildren::Levels(Async::Done(children));
+        node
+    }
+
+    /// Starts listing the children, unless already done.
     fn trigger_load(&mut self, cfg: &DataBrowserConfig) {
         let is_idle = match &self.children {
             NodeChildren::Levels(a) => a.is_idle(),
@@ -371,15 +391,31 @@ impl TreeNode {
         if !is_idle {
             return;
         }
+        let paths = self.paths.clone();
+        self.children = match self.child.clone() {
+            ChildKind::Datasets => {
+                let ds_cfg = cfg.datasets.clone();
+                NodeChildren::Datasets(spawn_load(move || bg_load_datasets(paths, ds_cfg)))
+            }
+            ChildKind::Level(i) => {
+                let cfg = cfg.clone();
+                NodeChildren::Levels(spawn_load(move || bg_load_level(paths, cfg, i)))
+            }
+            ChildKind::Proposals(numbers) => {
+                let cfg = cfg.clone();
+                NodeChildren::Levels(spawn_load(move || bg_load_proposals(paths, numbers, cfg)))
+            }
+            ChildKind::Fixed => NodeChildren::Levels(Async::Done(Vec::new())),
+        };
+    }
 
-        let path = self.path.clone();
-        let next = self.child_level;
-        if next >= cfg.levels.len() {
-            let ds_cfg = cfg.datasets.clone();
-            self.children = NodeChildren::Datasets(spawn_load(move || bg_load_datasets(path, ds_cfg)));
-        } else {
-            let level_cfg = cfg.levels[next].clone();
-            self.children = NodeChildren::Levels(spawn_load(move || bg_load_level(path, level_cfg, next)));
+    /// What the children are called, for the filter hint and the empty message.
+    fn child_label<'a>(&self, cfg: &'a DataBrowserConfig) -> &'a str {
+        match self.child {
+            ChildKind::Proposals(_) => "proposals",
+            ChildKind::Level(i) => cfg.levels.get(i).map_or("entries", |l| l.label.as_str()),
+            ChildKind::Datasets => "files",
+            ChildKind::Fixed => "",
         }
     }
 
@@ -412,6 +448,7 @@ impl TreeNode {
         }
     }
 
+    /// The node's row and, when open, its children.
     fn show(&mut self, ui: &mut egui::Ui, cfg: &DataBrowserConfig, bookmarks: &mut Bookmarks) -> Option<PathBuf> {
         if tree_row(ui, self.open, &self.name) {
             self.open = !self.open;
@@ -419,187 +456,57 @@ impl TreeNode {
                 self.trigger_load(cfg);
             }
         }
-
         if !self.open {
             return None;
         }
+        let id = self.paths.first().cloned().unwrap_or_else(|| PathBuf::from(&self.name));
+        ui.indent(id, |ui| self.show_children(ui, cfg, bookmarks)).inner
+    }
+
+    /// A filter bar and the children (rows, or scans).
+    fn show_children(&mut self, ui: &mut egui::Ui, cfg: &DataBrowserConfig, bookmarks: &mut Bookmarks) -> Option<PathBuf> {
+        let label = self.child_label(cfg);
+        let hint = if label.is_empty() { "Filter…".to_string() } else { format!("Filter {label}…") };
+        filter_bar(ui, &mut self.child_filter, &hint);
+        let filter = self.child_filter.to_lowercase();
 
         let mut action = None;
-        ui.indent(&self.path, |ui| {
-            // Filter bar: hint names what's being filtered (children of this node).
-            let next = self.child_level;
-            let hint = if next < cfg.levels.len() {
-                format!("Filter {}…", cfg.levels[next].label)
-            } else {
-                "Filter files…".to_string()
-            };
-            filter_bar(ui, &mut self.child_filter, &hint);
-            let filter = self.child_filter.to_lowercase();
-
-            match &mut self.children {
-                NodeChildren::Levels(a) => match a {
-                    Async::Idle => {}
-                    Async::Loading(_) => loading_row(ui),
-                    Async::Failed(e) => error_row(ui, e),
-                    Async::Done(children) => {
-                        if children.is_empty() {
-                            let lbl = cfg.levels.get(next).map(|l| l.label.as_str()).unwrap_or("entries");
-                            ui.label(egui::RichText::new(format!("No {lbl} found")).small().weak());
-                        }
-                        for child in children.iter_mut() {
-                            if filter_matches(&child.name, &filter) {
-                                if let Some(p) = child.show(ui, cfg, bookmarks) {
-                                    action = Some(p);
-                                }
-                            }
-                        }
-                    }
-                },
-                NodeChildren::Datasets(a) => match a {
-                    Async::Idle => {}
-                    Async::Loading(_) => loading_row(ui),
-                    Async::Failed(e) => error_row(ui, e),
-                    Async::Done(datasets) => {
-                        if datasets.nodes.is_empty() {
-                            ui.label(egui::RichText::new("No datasets found").small().weak());
-                        }
-                        for ds in datasets.nodes.iter() {
-                            if filter_matches(&ds.name, &filter) {
-                                if ds.show(ui, bookmarks) {
-                                    action = Some(ds.path.clone());
-                                }
-                            }
-                        }
-                    }
-                },
-            }
-        });
-        action
-    }
-}
-
-struct ProposalNode {
-    number: String,
-    open: bool,
-    child_filter: String,
-    children: NodeChildren,
-}
-
-impl ProposalNode {
-    fn trigger_load(&mut self, cfg: &DataBrowserConfig) {
-        let is_idle = match &self.children {
-            NodeChildren::Levels(a) => a.is_idle(),
-            NodeChildren::Datasets(a) => a.is_idle(),
-        };
-        if !is_idle {
-            return;
-        }
-
-        let roots = cfg.proposal_source.roots();
-        if roots.len() > 1 {
-            let (number, cfg) = (self.number.clone(), cfg.clone());
-            self.children = NodeChildren::Levels(spawn_load(move || bg_load_locations(roots, number, cfg)));
-            return;
-        }
-        let path = roots[0].1.join(&self.number);
-        if cfg.levels.is_empty() {
-            let ds_cfg = cfg.datasets.clone();
-            self.children = NodeChildren::Datasets(spawn_load(move || bg_load_datasets(path, ds_cfg)));
-        } else {
-            let level_cfg = cfg.levels[0].clone();
-            self.children = NodeChildren::Levels(spawn_load(move || bg_load_level(path, level_cfg, 0)));
-        }
-    }
-
-    fn poll(&mut self) -> bool {
         match &mut self.children {
-            NodeChildren::Levels(a) => {
-                let changed = a.poll();
-                if let Async::Done(children) = a {
-                    children.iter_mut().fold(changed, |acc, c| acc | c.poll())
-                } else {
-                    changed
+            NodeChildren::Levels(a) => match a {
+                Async::Idle => {}
+                Async::Loading(_) => loading_row(ui),
+                Async::Failed(e) => error_row(ui, e),
+                Async::Done(children) => {
+                    if children.is_empty() {
+                        ui.label(egui::RichText::new(format!("No {label} found")).small().weak());
+                    }
+                    for child in children.iter_mut() {
+                        if filter_matches(&child.name, &filter) {
+                            if let Some(p) = child.show(ui, cfg, bookmarks) {
+                                action = Some(p);
+                            }
+                        }
+                    }
                 }
-            }
-            NodeChildren::Datasets(a) => {
-                let changed = a.poll();
-                if let Async::Done(ds) = a { ds.poll_meta() | changed } else { changed }
-            }
-        }
-    }
-
-    fn is_loading(&self) -> bool {
-        match &self.children {
-            NodeChildren::Levels(a) => {
-                a.is_loading()
-                    || matches!(a, Async::Done(cs) if cs.iter().any(|c| c.is_loading()))
-            }
-            NodeChildren::Datasets(a) => {
-                a.is_loading() || matches!(a, Async::Done(ds) if ds.is_loading())
-            }
-        }
-    }
-
-    fn show(&mut self, ui: &mut egui::Ui, cfg: &DataBrowserConfig, bookmarks: &mut Bookmarks) -> Option<PathBuf> {
-        if tree_row(ui, self.open, &self.number) {
-            self.open = !self.open;
-            if self.open {
-                self.trigger_load(cfg);
-            }
-        }
-
-        if !self.open {
-            return None;
-        }
-
-        let mut action = None;
-        ui.indent(&self.number, |ui| {
-            let hint = if cfg.levels.is_empty() {
-                "Filter files…".to_string()
-            } else {
-                format!("Filter {}…", cfg.levels[0].label)
-            };
-            filter_bar(ui, &mut self.child_filter, &hint);
-            let filter = self.child_filter.to_lowercase();
-
-            match &mut self.children {
-                NodeChildren::Levels(a) => match a {
-                    Async::Idle => {}
-                    Async::Loading(_) => loading_row(ui),
-                    Async::Failed(e) => error_row(ui, e),
-                    Async::Done(children) => {
-                        if children.is_empty() {
-                            let lbl = cfg.levels.first().map(|l| l.label.as_str()).unwrap_or("entries");
-                            ui.label(egui::RichText::new(format!("No {lbl} found")).small().weak());
-                        }
-                        for child in children.iter_mut() {
-                            if filter_matches(&child.name, &filter) {
-                                if let Some(p) = child.show(ui, cfg, bookmarks) {
-                                    action = Some(p);
-                                }
+            },
+            NodeChildren::Datasets(a) => match a {
+                Async::Idle => {}
+                Async::Loading(_) => loading_row(ui),
+                Async::Failed(e) => error_row(ui, e),
+                Async::Done(datasets) => {
+                    if datasets.nodes.is_empty() {
+                        ui.label(egui::RichText::new("No datasets found").small().weak());
+                    }
+                    for ds in datasets.nodes.iter() {
+                        if filter_matches(&ds.name, &filter) {
+                            if ds.show(ui, bookmarks) {
+                                action = Some(ds.path.clone());
                             }
                         }
                     }
-                },
-                NodeChildren::Datasets(a) => match a {
-                    Async::Idle => {}
-                    Async::Loading(_) => loading_row(ui),
-                    Async::Failed(e) => error_row(ui, e),
-                    Async::Done(datasets) => {
-                        if datasets.nodes.is_empty() {
-                            ui.label(egui::RichText::new("No datasets found").small().weak());
-                        }
-                        for ds in datasets.nodes.iter() {
-                            if filter_matches(&ds.name, &filter) {
-                                if ds.show(ui, bookmarks) {
-                                    action = Some(ds.path.clone());
-                                }
-                            }
-                        }
-                    }
-                },
-            }
-        });
+                }
+            },
+        }
         action
     }
 }
@@ -718,14 +625,12 @@ impl DatasetNode {
 
 enum RootState {
     FetchingGroups(mpsc::Receiver<Vec<String>>),
-    Ready(Vec<ProposalNode>),
-    /// A `[browser]` pattern without `{group}`: the pattern's folders.
-    Folders(Vec<TreeNode>),
+    /// The invisible, always-open root of the "My proposals" tree.
+    Ready(TreeNode),
 }
 
 pub struct DataBrowser {
     state: RootState,
-    proposal_filter: String,
     cfg: DataBrowserConfig,
     /// Master files seen while monitoring the detector, newest first.
     recent: RecentMonitored,
@@ -733,68 +638,59 @@ pub struct DataBrowser {
     /// Cached "does this file exist" answers, so the list doesn't stat network
     /// storage on every repaint.
     exists_cache: std::collections::HashMap<String, (std::time::Instant, bool)>,
+    /// True when the OS group lookup found no proposal groups.
+    no_proposals: bool,
 }
 
 impl DataBrowser {
     pub fn new(cfg: DataBrowserConfig) -> Self {
         let source = &cfg.proposal_source;
+        let mut no_proposals = false;
         let state = if cfg.error.is_some() {
-            RootState::Ready(vec![])
+            RootState::Ready(TreeNode::with_children(String::new(), Vec::new()))
         } else if cfg.folders_only {
-            RootState::Folders(Self::make_folder_nodes(&cfg))
-        } else if let Some(cache) = load_proposal_cache() {
-            if cache_is_fresh(&cache) && cache.base_path == source.cache_key() {
-                RootState::Ready(Self::make_proposal_nodes(&cache.proposals, &cfg))
-            } else {
-                Self::start_group_fetch(source.clone())
-            }
+            RootState::Ready(Self::make_root(&[], &cfg))
+        } else if let Some(cache) = load_proposal_cache()
+            .filter(|c| cache_is_fresh(c) && c.base_path == source.cache_key())
+        {
+            no_proposals = cache.proposals.is_empty();
+            RootState::Ready(Self::make_root(&cache.proposals, &cfg))
         } else {
             Self::start_group_fetch(source.clone())
         };
         let recent = RecentMonitored::load(cfg.recent_monitored_max);
         Self {
             state,
-            proposal_filter: String::new(),
             cfg,
             recent,
             bookmarks: Bookmarks::load(),
             exists_cache: Default::default(),
+            no_proposals,
         }
     }
 
-    fn make_proposal_nodes(proposals: &[String], cfg: &DataBrowserConfig) -> Vec<ProposalNode> {
-        // Several roots: the children are locations or levels, never scans directly.
-        let levels_empty = cfg.levels.is_empty() && cfg.proposal_source.roots().len() == 1;
-        let mut nodes: Vec<ProposalNode> = proposals.iter().map(|p| ProposalNode {
-            number: p.clone(),
-            open: false,
-            child_filter: String::new(),
-            children: if levels_empty {
-                NodeChildren::Datasets(Async::Idle)
-            } else {
-                NodeChildren::Levels(Async::Idle)
-            },
-        }).collect();
-        nodes.sort_by(|a, b| b.number.cmp(&a.number));
-        nodes
-    }
-
-    /// One node per folder of the pattern; a lone folder starts open.
-    fn make_folder_nodes(cfg: &DataBrowserConfig) -> Vec<TreeNode> {
-        let roots = cfg.proposal_source.roots();
-        let single = roots.len() == 1;
-        roots
-            .into_iter()
-            .map(|(label, path)| {
-                let name = if single || label.is_empty() { path.display().to_string() } else { label };
-                let mut node = TreeNode::new(name, path, 0);
-                if single {
-                    node.open = true;
-                    node.trigger_load(cfg);
-                }
-                node
-            })
-            .collect()
+    /// The root of the tree. Its children are one node per beamline (the last `{a,b}`
+    /// part of a `[browser]` pattern) when there is more than one, each searching all
+    /// its merged locations; otherwise directly the proposals (or, without `{group}`,
+    /// the first level or the scans) of all locations.
+    fn make_root(proposals: &[String], cfg: &DataBrowserConfig) -> TreeNode {
+        let kind = if cfg.folders_only { kind_at(0, cfg) } else { ChildKind::Proposals(proposals.to_vec()) };
+        let mut groups: Vec<(String, Vec<PathBuf>)> = Vec::new();
+        for (label, path) in cfg.proposal_source.roots() {
+            match groups.iter_mut().find(|(l, _)| *l == label) {
+                Some((_, paths)) => paths.push(path),
+                None => groups.push((label, vec![path])),
+            }
+        }
+        let mut root = if groups.len() > 1 {
+            let children = groups.into_iter().map(|(label, paths)| TreeNode::new(label, paths, kind.clone())).collect();
+            TreeNode::with_children(String::new(), children)
+        } else {
+            TreeNode::new(String::new(), groups.into_iter().flat_map(|(_, p)| p).collect(), kind)
+        };
+        root.open = true;
+        root.trigger_load(cfg);
+        root
     }
 
     fn start_group_fetch(source: ProposalSource) -> RootState {
@@ -810,8 +706,7 @@ impl DataBrowser {
     pub fn is_loading(&self) -> bool {
         match &self.state {
             RootState::FetchingGroups(_) => true,
-            RootState::Ready(proposals)  => proposals.iter().any(|p| p.is_loading()),
-            RootState::Folders(nodes)    => nodes.iter().any(|n| n.is_loading()),
+            RootState::Ready(root) => root.is_loading(),
         }
     }
 
@@ -819,19 +714,18 @@ impl DataBrowser {
         match &mut self.state {
             RootState::FetchingGroups(rx) => match rx.try_recv() {
                 Ok(proposals) => {
-                    self.state = RootState::Ready(Self::make_proposal_nodes(&proposals, &self.cfg));
+                    self.no_proposals = proposals.is_empty();
+                    self.state = RootState::Ready(Self::make_root(&proposals, &self.cfg));
                     true
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.state = RootState::Ready(vec![]);
+                    self.no_proposals = true;
+                    self.state = RootState::Ready(Self::make_root(&[], &self.cfg));
                     true
                 }
                 Err(mpsc::TryRecvError::Empty) => false,
             },
-            RootState::Ready(proposals) => {
-                proposals.iter_mut().fold(false, |acc, p| acc | p.poll())
-            }
-            RootState::Folders(nodes) => nodes.iter_mut().fold(false, |acc, n| acc | n.poll()),
+            RootState::Ready(root) => root.poll(),
         }
     }
 
@@ -927,30 +821,11 @@ impl DataBrowser {
         let bookmark_choice = self.show_bookmarks(ui);
         let recent_choice = self.show_recent(ui);
         let mut proposal_choice = None;
-        if self.cfg.folders_only {
-            section(ui, "data_folders", "Data folders".to_string(), |ui| proposal_choice = self.show_folders(ui));
-        } else {
-            section(ui, "my_proposals", "My proposals".to_string(), |ui| proposal_choice = self.show_proposals(ui));
-        }
+        section(ui, "my_proposals", "My proposals".to_string(), |ui| proposal_choice = self.show_proposals(ui));
         bookmark_choice.or(recent_choice).or(proposal_choice)
     }
 
-    /// The "Data folders" tree of a pattern without `{group}`.
-    fn show_folders(&mut self, ui: &mut egui::Ui) -> Option<PathBuf> {
-        let RootState::Folders(nodes) = &mut self.state else { return None };
-        let mut action = None;
-        for node in nodes.iter_mut() {
-            if let Some(p) = node.show(ui, &self.cfg, &mut self.bookmarks) {
-                action = Some(p);
-            }
-        }
-        action
-    }
-
     fn show_proposals(&mut self, ui: &mut egui::Ui) -> Option<PathBuf> {
-        filter_bar(ui, &mut self.proposal_filter, "Filter proposals…");
-        let proposal_filter = self.proposal_filter.to_lowercase();
-
         match &mut self.state {
             RootState::FetchingGroups(_) => {
                 ui.horizontal(|ui| {
@@ -959,13 +834,12 @@ impl DataBrowser {
                 });
                 None
             }
-            RootState::Folders(_) => None,
-            RootState::Ready(proposals) => {
+            RootState::Ready(root) => {
                 if let Some(e) = &self.cfg.error {
                     error_row(ui, e);
                     return None;
                 }
-                if proposals.is_empty() {
+                if self.no_proposals && !self.cfg.folders_only {
                     let msg = match &self.cfg.proposal_source.group_glob {
                         Some((pre, suf)) => format!("None of your groups match {pre}*{suf}"),
                         None => "No proposals found.".to_string(),
@@ -973,16 +847,7 @@ impl DataBrowser {
                     ui.label(egui::RichText::new(msg).weak());
                     return None;
                 }
-                let cfg = &self.cfg;
-                let mut action = None;
-                for proposal in proposals.iter_mut() {
-                    if filter_matches(&proposal.number, &proposal_filter) {
-                        if let Some(path) = proposal.show(ui, cfg, &mut self.bookmarks) {
-                            action = Some(path);
-                        }
-                    }
-                }
-                action
+                root.show_children(ui, &self.cfg, &mut self.bookmarks)
             }
         }
     }
@@ -998,23 +863,20 @@ mod tests {
     fn browser(name: &str) -> (DataBrowser, PathBuf) {
         let dir = std::env::temp_dir().join(format!("pumpkin-browser-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let proposal = ProposalNode {
-            number: "20250001".into(),
-            open: true,
-            child_filter: String::new(),
-            children: NodeChildren::Datasets(Async::Done(DatasetList {
-                nodes: vec![DatasetNode { name: "scan".into(), path: PATH.into(), meta: Some(DatasetMeta::default()) }],
-                meta_rx: None,
-                pending_meta: 0,
-            })),
-        };
+        let mut proposal = TreeNode::new("20250001".into(), vec![], ChildKind::Datasets);
+        proposal.open = true;
+        proposal.children = NodeChildren::Datasets(Async::Done(DatasetList {
+            nodes: vec![DatasetNode { name: "scan".into(), path: PATH.into(), meta: Some(DatasetMeta::default()) }],
+            meta_rx: None,
+            pending_meta: 0,
+        }));
         let db = DataBrowser {
-            state: RootState::Ready(vec![proposal]),
-            proposal_filter: String::new(),
+            state: RootState::Ready(TreeNode::with_children(String::new(), vec![proposal])),
             cfg: DataBrowserConfig::default(),
             recent: RecentMonitored::for_test(vec![PATH]),
             bookmarks: Bookmarks::load_from(Some(dir.join("bookmarks.json"))),
             exists_cache: Default::default(),
+            no_proposals: false,
         };
         (db, dir)
     }
@@ -1096,94 +958,163 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// A made-up beamline tree under a temporary folder, browsed with a `[browser]` pattern.
-    #[test]
-    fn pattern_browser_walks_a_folder_tree() {
-        let root = std::env::temp_dir().join(format!("pumpkin-pattern-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let touch = |rel: &str| {
-            let p = root.join(rel);
+    /// A temporary folder that is removed when dropped.
+    struct TempTree(PathBuf);
+
+    impl TempTree {
+        fn new(name: &str) -> Self {
+            let root = std::env::temp_dir().join(format!("pumpkin-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).unwrap();
+            Self(root)
+        }
+
+        fn touch(&self, rel: &str) {
+            let p = self.0.join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, b"").unwrap();
-        };
-        // Proposal 1 only on biomax; proposal 2 on both beamlines.
-        touch("visitors/biomax/1/20240301/raw/lyso/lyso_1_master.h5");
-        touch("visitors/biomax/1/20240301/raw/lyso/lyso_1_data_000001.h5");
-        touch("visitors/biomax/1/20240301/raw/lyso/cbf/img_00001.cbf");
-        touch("visitors/biomax/1/20240415/raw/thau/notes.txt");
-        touch("visitors/biomax/1/not-a-date/raw/x/x_master.h5");
-        touch("visitors/biomax/2/20240501/raw/a/a_master.h5");
-        touch("staff/micromax/2/20240601/raw/b/b_master.h5");
+        }
 
-        let pattern = format!("{}/{{staff,visitors}}/{{biomax,micromax}}/{{group:*-proposal}}/{{date}}/raw/{{acronym}}", root.display());
-        let cfg = crate::browse_pattern::BrowserConfig { pattern, ..Default::default() }.to_data_browser_config();
-        assert_eq!(cfg.error, None);
-        let roots = cfg.proposal_source.roots();
-        let names = |nodes: &[TreeNode]| nodes.iter().map(|n| n.name.clone()).collect::<Vec<_>>();
-
-        // Proposal 1: one location, so its dates come straight away, newest first,
-        // without the folder that isn't a date.
-        let dates = bg_load_locations(roots.clone(), "1".into(), cfg.clone()).unwrap();
-        assert_eq!(names(&dates), ["20240415", "20240301"]);
-        assert_eq!(dates[0].child_level, 1);
-        let acronyms = bg_load_level(dates[1].path.clone(), cfg.levels[1].clone(), 1).unwrap();
-        assert_eq!(names(&acronyms), ["lyso"]);
-        assert_eq!(acronyms[0].path, root.join("visitors/biomax/1/20240301/raw/lyso"));
-        assert_eq!(acronyms[0].child_level, 2); // scans next
-
-        let scans = bg_load_datasets(acronyms[0].path.clone(), cfg.datasets.clone()).unwrap();
-        let scan_names: Vec<_> = scans.nodes.iter().map(|d| d.name.as_str()).collect();
-        assert_eq!(scan_names, ["img_00001.cbf", "lyso_1"]);
-
-        // Proposal 2: two locations, labelled by where they are.
-        let locations = bg_load_locations(roots.clone(), "2".into(), cfg.clone()).unwrap();
-        assert_eq!(names(&locations), ["staff/micromax", "visitors/biomax"]);
-        assert_eq!(locations[0].child_level, 0);
-        let dates = bg_load_level(locations[0].path.clone(), cfg.levels[0].clone(), 0).unwrap();
-        assert_eq!(names(&dates), ["20240601"]);
-
-        // Proposal 3: no folder anywhere.
-        let e = bg_load_locations(roots, "3".into(), cfg).err().unwrap();
-        assert!(e.starts_with("No folder 3 in "), "{e}");
-        let _ = std::fs::remove_dir_all(root);
+        /// The browser settings for `pattern`, with `{root}` standing for this folder.
+        fn cfg(&self, pattern: &str, depth: usize) -> DataBrowserConfig {
+            let pattern = pattern.replace("{root}", &self.0.display().to_string());
+            let b = crate::browse_pattern::BrowserConfig { pattern, search_depth: depth, ..Default::default() };
+            let cfg = b.to_data_browser_config();
+            assert_eq!(cfg.error, None);
+            cfg
+        }
     }
 
-    /// `pattern = "<folder>/"`: no proposals, the scans under the folder are listed.
-    #[test]
-    fn pattern_without_group_lists_the_folder() {
-        let root = std::env::temp_dir().join(format!("pumpkin-folder-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("lyso")).unwrap();
-        std::fs::write(root.join("lyso/lyso_1_master.h5"), b"").unwrap();
-        std::fs::write(root.join("top_master.h5"), b"").unwrap();
+    impl Drop for TempTree {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
 
-        let pattern = format!("{}/", root.display());
-        let cfg = crate::browse_pattern::BrowserConfig { pattern, ..Default::default() }.to_data_browser_config();
-        let nodes = DataBrowser::make_folder_nodes(&cfg);
-        assert_eq!(nodes.len(), 1);
-        assert_eq!(nodes[0].name, root.display().to_string());
-        assert!(nodes[0].open);
+    /// Lists a node's children synchronously, as opening it in the GUI would.
+    fn children(node: &TreeNode, cfg: &DataBrowserConfig) -> Vec<TreeNode> {
+        let paths = node.paths.clone();
+        match node.child.clone() {
+            ChildKind::Level(i) => bg_load_level(paths, cfg.clone(), i).unwrap(),
+            ChildKind::Proposals(numbers) => bg_load_proposals(paths, numbers, cfg.clone()).unwrap(),
+            ChildKind::Fixed => match &node.children {
+                NodeChildren::Levels(Async::Done(c)) => c.iter().map(|n| TreeNode::new(n.name.clone(), n.paths.clone(), n.child.clone())).collect(),
+                _ => panic!("fixed node without children"),
+            },
+            ChildKind::Datasets => panic!("{} holds scans", node.name),
+        }
+    }
+
+    fn scans(node: &TreeNode, cfg: &DataBrowserConfig) -> Vec<String> {
+        assert!(matches!(node.child, ChildKind::Datasets), "{} doesn't hold scans", node.name);
+        bg_load_datasets(node.paths.clone(), cfg.datasets.clone()).unwrap().nodes.into_iter().map(|d| d.name).collect()
+    }
+
+    fn names(nodes: &[TreeNode]) -> Vec<&str> {
+        nodes.iter().map(|n| n.name.as_str()).collect()
+    }
+
+    fn find<'a>(nodes: &'a [TreeNode], name: &str) -> &'a TreeNode {
+        nodes.iter().find(|n| n.name == name).unwrap_or_else(|| panic!("no {name} in {:?}", names(nodes)))
+    }
+
+    /// Example 1: beamlines on top, visitors/ and proprietary/ merged below them.
+    #[test]
+    fn beamlines_on_top_with_merged_locations() {
+        let t = TempTree::new("example1");
+        t.touch("visitors/biomax/20170251/20240301/raw/project_1/p1_master.h5");
+        t.touch("visitors/biomax/20170251/20240301/raw/project_1/run/deep/deeper/too_deep_master.h5");
+        t.touch("proprietary/biomax/20170251/20240301/raw/project_2/p2_master.h5");
+        t.touch("proprietary/biomax/20170251/20240415/raw/project_n/x/pn_master.h5");
+        t.touch("visitors/micromax/20170251/20240501/raw/m/m_master.h5");
+        let cfg = t.cfg("{root}/{visitors,proprietary}/{biomax,micromax}/{group:*-proposal}/{date}/raw/{project}/", 2);
+
+        // 20179999 is one of the user's proposals with no folder anywhere: hidden.
+        let root = DataBrowser::make_root(&["20170251".into(), "20179999".into()], &cfg);
+        let top = children(&root, &cfg);
+        assert_eq!(names(&top), ["biomax", "micromax"]);
+        assert_eq!(top[0].paths, [t.0.join("visitors/biomax"), t.0.join("proprietary/biomax")]);
+
+        let proposals = children(&top[0], &cfg);
+        assert_eq!(names(&proposals), ["20170251"]);
+        assert_eq!(proposals[0].paths.len(), 2);
+        let dates = children(&proposals[0], &cfg);
+        assert_eq!(names(&dates), ["20240415", "20240301"]);
+        let projects = children(find(&dates, "20240301"), &cfg);
+        assert_eq!(names(&projects), ["project_1", "project_2"]);
+        assert_eq!(scans(find(&projects, "project_1"), &cfg), ["p1"]); // too_deep is 3 folders down
+        assert_eq!(scans(find(&projects, "project_2"), &cfg), ["p2"]);
+        let projects = children(find(&dates, "20240415"), &cfg);
+        assert_eq!(scans(find(&projects, "project_n"), &cfg), ["pn"]);
+
+        let micromax = children(&top[1], &cfg);
+        assert_eq!(names(&micromax), ["20170251"]);
+        assert_eq!(names(&children(&micromax[0], &cfg)), ["20240501"]);
+    }
+
+    /// Example 2: scans directly under the dates, searched 5 folders deep.
+    #[test]
+    fn scans_directly_under_dates() {
+        let t = TempTree::new("example2");
+        t.touch("visitors/biomax/20170251/20240301/raw/a/b/c/d/deep_master.h5");
+        t.touch("proprietary/biomax/20170251/20240301/top_master.h5");
+        t.touch("visitors/biomax/20170251/20240301/raw/a/b/c/d/e/too_deep_master.h5");
+        let cfg = t.cfg("{root}/{visitors,proprietary}/{biomax,micromax}/{group:*-proposal}/{date}/", 5);
+        let root = DataBrowser::make_root(&["20170251".into()], &cfg);
+        let top = children(&root, &cfg);
+        assert_eq!(names(&top), ["biomax", "micromax"]);
+        let proposals = children(&top[0], &cfg);
+        let dates = children(&proposals[0], &cfg);
+        assert_eq!(names(&dates), ["20240301"]);
+        assert_eq!(scans(&dates[0], &cfg), ["deep", "top"]);
+        assert!(children(&top[1], &cfg).is_empty()); // nothing on micromax
+    }
+
+    /// Example 3: no `{group}`, so the folders are the top level.
+    #[test]
+    fn folders_without_group_are_the_top_level() {
+        let t = TempTree::new("example3");
+        t.touch("raw/folder_1/a/s1_master.h5");
+        t.touch("raw/folder_2/s2_master.h5");
+        t.touch("raw/loose_master.h5");
+        let cfg = t.cfg("{root}/raw/{folders}", 5);
+        let root = DataBrowser::make_root(&[], &cfg);
+        let top = children(&root, &cfg);
+        assert_eq!(names(&top), ["folder_1", "folder_2"]);
+        assert_eq!(scans(&top[0], &cfg), ["s1"]);
+        assert_eq!(scans(&top[1], &cfg), ["s2"]);
+
+        // Just a folder: its scans are the top level.
+        let cfg = t.cfg("{root}/raw/", 1);
+        let root = DataBrowser::make_root(&[], &cfg);
+        assert_eq!(scans(&root, &cfg), ["loose", "s2"]);
+    }
+
+    /// The GUI: a pattern without `{group}` shows its folders under "My proposals".
+    #[test]
+    fn folders_show_under_my_proposals() {
+        let t = TempTree::new("folders-ui");
+        t.touch("raw/folder_1/s1_master.h5");
+        let cfg = t.cfg("{root}/raw/{folders}", 2);
         let mut db = DataBrowser {
-            state: RootState::Folders(nodes),
-            proposal_filter: String::new(),
+            state: RootState::Ready(DataBrowser::make_root(&[], &cfg)),
             cfg,
             recent: RecentMonitored::for_test(vec![]),
-            bookmarks: Bookmarks::load_from(Some(root.join("bookmarks.json"))),
+            bookmarks: Bookmarks::load_from(Some(t.0.join("bookmarks.json"))),
             exists_cache: Default::default(),
+            no_proposals: false,
         };
         let ctx = egui::Context::default();
         let mut texts = Vec::new();
         for _ in 0..200 {
             db.poll();
             texts = pass(&ctx, &mut db, vec![]);
-            if texts.iter().any(|(t, _)| t == "lyso_1") { break; }
+            if texts.iter().any(|(t, _)| t.contains("folder_1")) { break; }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        let has = |s: &str| texts.iter().any(|(t, _)| t == s);
-        assert!(has("Data folders"), "{texts:?}");
-        assert!(!has("My proposals"));
-        assert!(has("lyso_1") && has("top"), "{texts:?}");
-        let _ = std::fs::remove_dir_all(root);
+        let has = |s: &str| texts.iter().any(|(t, _)| t.contains(s));
+        assert!(has("My proposals") && has("folder_1") && has("Filter folders"), "{texts:?}");
+        assert!(!has("Data folders"));
     }
 
     #[test]
