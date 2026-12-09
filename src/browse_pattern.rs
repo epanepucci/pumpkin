@@ -41,6 +41,12 @@ pub struct BrowserConfig {
     pub search_depth: usize,
     /// How many files the "Recent scans" list keeps. Default 20; 0 keeps none.
     pub recent_monitored_max: usize,
+    /// Required number of digits in the proposal number (the part of the group name
+    /// matched by `*`); 0 accepts any non-empty text.
+    pub proposal_digits: usize,
+    /// Names of the `{name}` levels listed newest first (reverse alphabetical order).
+    /// Default: `["date"]`.
+    pub sort_desc: Option<Vec<String>>,
 }
 
 impl Default for BrowserConfig {
@@ -50,6 +56,8 @@ impl Default for BrowserConfig {
             files: vec!["*_master.h5".into(), "*.cbf".into()],
             search_depth: 2,
             recent_monitored_max: crate::recent_files::DEFAULT_MAX_ENTRIES,
+            proposal_digits: 0,
+            sort_desc: None,
         }
     }
 }
@@ -60,7 +68,7 @@ impl BrowserConfig {
     pub fn to_data_browser_config(&self) -> DataBrowserConfig {
         let mut cfg = DataBrowserConfig { recent_monitored_max: self.recent_monitored_max, ..Default::default() };
         if let Err(e) = self.apply(&mut cfg) {
-            cfg.error = Some(format!("[browser] pattern: {e}"));
+            cfg.error = Some(format!("[browser] {e}"));
             cfg.levels.clear();
         }
         cfg
@@ -69,7 +77,7 @@ impl BrowserConfig {
     fn apply(&self, cfg: &mut DataBrowserConfig) -> Result<(), String> {
         let pattern = self.pattern.trim();
         if pattern.is_empty() {
-            return Err("missing".into());
+            return Err("pattern is missing".into());
         }
         if !pattern.starts_with('/') {
             return Err(format!("{pattern:?} must be an absolute path"));
@@ -130,7 +138,10 @@ impl BrowserConfig {
                         subdir: pending.join("/"),
                         date_only: date,
                         date_dir_len: 8,
-                        sort_desc: date,
+                        sort_desc: match &self.sort_desc {
+                            Some(names) => names.contains(name),
+                            None => date,
+                        },
                         name_glob: glob.clone(),
                     });
                     pending.clear();
@@ -138,9 +149,17 @@ impl BrowserConfig {
             }
         }
 
+        if let Some(name) = self.sort_desc.iter().flatten().find(|n| !parts.iter().any(|p| matches!(p, Part::Var { name: v, .. } if v == *n && v != "group"))) {
+            return Err(format!("sort_desc names {name:?}, which is not a {{name}} part of the pattern"));
+        }
+        if self.proposal_digits > 0 && !has_group {
+            return Err("proposal_digits needs a {group:...} part in the pattern".into());
+        }
+
         cfg.proposal_source = ProposalSource {
             roots: roots.into_iter().map(|(l, p)| (l.join("/"), p)).collect(),
             group_glob,
+            proposal_id_digits: self.proposal_digits,
             pattern: Some(pattern.to_string()),
             ..Default::default()
         };
@@ -154,6 +173,58 @@ impl BrowserConfig {
         };
         Ok(())
     }
+}
+
+/// The `[browser]` section that describes the same layout as a (deprecated)
+/// `[data_browser]` section, as TOML text to paste into the config file. Settings
+/// that a pattern can't express are noted in comments.
+pub fn equivalent_browser_toml(c: &DataBrowserConfig) -> String {
+    let src = &c.proposal_source;
+    let mut pattern = src.base_path.trim_end_matches('/').to_string();
+    pattern += &format!("/{{group:*{}}}", src.group_suffix);
+    let mut desc = Vec::new();
+    let mut notes = Vec::new();
+    for (i, level) in c.levels.iter().enumerate() {
+        let subdir = level.subdir.trim_matches('/');
+        if !subdir.is_empty() {
+            pattern += &format!("/{subdir}");
+        }
+        let name = if level.date_only {
+            if level.date_dir_len != 8 {
+                notes.push(format!("# note: {{date}} only accepts 8-digit folders, not {} digits", level.date_dir_len));
+            }
+            "date".to_string()
+        } else {
+            let n: String = level.label.chars().filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-').collect();
+            if n.is_empty() || n == "date" || n == "group" { format!("level{}", i + 1) } else { n }
+        };
+        pattern += &format!("/{{{name}}}");
+        if level.sort_desc {
+            desc.push(name);
+        }
+    }
+    let subdir = c.datasets.subdir.trim_matches('/');
+    if !subdir.is_empty() {
+        pattern += &format!("/{subdir}");
+    }
+    pattern += "/";
+
+    let mut out = vec!["[browser]".to_string(), format!("pattern = {pattern:?}")];
+    out.push(format!("files = [{:?}]", format!("*{}", c.datasets.file_suffix)));
+    out.push(format!("depth = {}", c.datasets.search_depth));
+    if src.proposal_id_digits > 0 {
+        out.push(format!("proposal_digits = {}", src.proposal_id_digits));
+    }
+    // Without sort_desc, {date} (when present) is the only level listed newest first.
+    let default_desc: Vec<String> = c.levels.iter().any(|l| l.date_only).then(|| "date".to_string()).into_iter().collect();
+    if desc != default_desc {
+        out.push(format!("sort_desc = {desc:?}"));
+    }
+    if c.recent_monitored_max != crate::recent_files::DEFAULT_MAX_ENTRIES {
+        out.push(format!("recent_monitored_max = {}", c.recent_monitored_max));
+    }
+    out.extend(notes);
+    out.join("\n")
 }
 
 #[derive(Debug, PartialEq)]
@@ -270,6 +341,58 @@ mod tests {
         assert_eq!((acronym.label.as_str(), acronym.subdir.as_str(), acronym.date_only), ("acronyms", "raw", false));
         assert_eq!(c.datasets.subdir, "");
         assert_eq!(c.datasets.globs(), vec!["*_master.h5", "*.cbf"]);
+    }
+
+    #[test]
+    fn proposal_digits_and_sort_desc() {
+        let b: BrowserConfig = toml::from_str(
+            "pattern = \"/x/{group:*-p}/{date}/{project}\"\nproposal_digits = 8\nsort_desc = [\"project\"]",
+        )
+        .unwrap();
+        let c = b.to_data_browser_config();
+        assert_eq!(c.error, None);
+        let src = &c.proposal_source;
+        assert_eq!(src.proposal_from_group("20240001-p").as_deref(), Some("20240001"));
+        assert_eq!(src.proposal_from_group("2024001-p"), None);
+        assert_eq!(src.proposal_from_group("admin-p"), None);
+        assert_eq!((c.levels[0].sort_desc, c.levels[1].sort_desc), (false, true));
+
+        // Without sort_desc only {date} is newest first, and it needn't exist.
+        assert!(cfg("/x/{group:*-p}/{date}/{project}").levels[0].sort_desc);
+        assert_eq!(cfg("/home/raw/{folders}").error, None);
+
+        let bad = |toml: &str| toml::from_str::<BrowserConfig>(toml).unwrap().to_data_browser_config().error.unwrap();
+        assert!(bad("pattern = \"/x/{group:*-p}/{date}\"\nsort_desc = [\"dates\"]").contains("sort_desc names \"dates\""));
+        assert!(bad("pattern = \"/x/{folders}\"\nproposal_digits = 8").contains("needs a {group"));
+    }
+
+    /// The old default `[data_browser]` turns into a `[browser]` section that gives
+    /// the same settings back.
+    #[test]
+    fn equivalent_of_the_old_default_layout() {
+        let old = DataBrowserConfig::default();
+        let text = equivalent_browser_toml(&old);
+        assert_eq!(
+            text,
+            "[browser]\npattern = \"/data/visitors/biomax/{group:*-group}/{date}/raw/{samples}/\"\n\
+             files = [\"*_master.h5\"]\ndepth = 2\nproposal_digits = 8"
+        );
+        #[derive(serde::Deserialize)]
+        struct Wrapper {
+            browser: BrowserConfig,
+        }
+        let new = toml::from_str::<Wrapper>(&text).unwrap().browser.to_data_browser_config();
+        assert_eq!(new.error, None);
+        let src = &new.proposal_source;
+        assert_eq!(src.roots, vec![(String::new(), PathBuf::from("/data/visitors/biomax"))]);
+        assert_eq!(src.proposal_from_group("20240001-group").as_deref(), Some("20240001"));
+        assert_eq!(src.proposal_from_group("admin-group"), None);
+        let summary = |c: &DataBrowserConfig| {
+            c.levels.iter().map(|l| (l.label.clone(), l.subdir.clone(), l.date_only, l.sort_desc)).collect::<Vec<_>>()
+        };
+        assert_eq!(summary(&new), summary(&old));
+        assert_eq!(new.datasets.globs(), old.datasets.globs());
+        assert_eq!((new.datasets.subdir.as_str(), new.datasets.search_depth), ("", old.datasets.search_depth));
     }
 
     #[test]

@@ -212,7 +212,9 @@ impl ProposalSource {
     pub fn proposal_from_group(&self, group: &str) -> Option<String> {
         if let Some((prefix, suffix)) = &self.group_glob {
             let id = group.strip_prefix(prefix.as_str())?.strip_suffix(suffix.as_str())?;
-            return (!id.is_empty() && !id.contains('/')).then(|| id.to_string());
+            let digits_ok = self.proposal_id_digits == 0
+                || (id.len() == self.proposal_id_digits && id.bytes().all(|b| b.is_ascii_digit()));
+            return (!id.is_empty() && !id.contains('/') && digits_ok).then(|| id.to_string());
         }
         let prefix = group.strip_suffix(&self.group_suffix)?;
         if self.proposal_id_digits > 0 {
@@ -314,7 +316,9 @@ impl Default for DatasetConfig {
     }
 }
 
-/// Configuration for the data browser panel.
+/// Configuration for the data browser panel. As a config section (`[data_browser]`)
+/// it is deprecated in favour of `[browser]` (see `browse_pattern`), which is turned
+/// into this same structure.
 ///
 /// ```toml
 /// [data_browser]

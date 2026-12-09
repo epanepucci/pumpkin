@@ -276,7 +276,15 @@ fn main() -> anyhow::Result<()> {
             }
             Some(c)
         }
-        None => cfg.data_browser.clone(),
+        None => {
+            if let Some(old) = &cfg.data_browser {
+                eprintln!(
+                    "Warning: [data_browser] is deprecated and will be removed; replace it with:\n\n{}\n",
+                    crate::browse_pattern::equivalent_browser_toml(old)
+                );
+            }
+            cfg.data_browser.clone()
+        }
     };
 
     eframe::run_native(

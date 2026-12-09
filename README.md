@@ -136,7 +136,7 @@ resolution = 3.669
 
 The side panel includes a hierarchical file browser for navigating beamline proposal archives. It discovers proposals by running `id -nG` and matching OS group names, then lazily loads the directory tree as the user expands nodes.
 
-The browser layout is set with either a one-line `[browser]` pattern (below) or the older `[data_browser]` section. If both are present, `[browser]` is used.
+The browser layout is set with a one-line `[browser]` pattern. The older `[data_browser]` section is deprecated (see the end of this section); if both are present, `[browser]` is used.
 
 ### Pattern layout (`[browser]`)
 
@@ -146,6 +146,8 @@ pattern = "/data/{visitors,proprietary}/{biomax,micromax}/{group:*-proposal}/{da
 depth                = 2    # folders below the last part searched for scans (default 2)
 files                = ["*_master.h5", "*.cbf"]  # scan file names (default)
 recent_monitored_max = 20   # "Recent scans" files remembered (default 20; 0 = none)
+proposal_digits      = 8    # proposal numbers must have exactly 8 digits (default 0 = any)
+sort_desc            = ["date"]  # levels listed newest first (default ["date"])
 ```
 
 Each part of the pattern between `/` is one of:
@@ -179,82 +181,16 @@ With `pattern = ".../{group:*-proposal}/{date}/"` and `depth = 5`, the scans are
 
 Without `{group:...}` there are no proposals and the pattern's first level is the top level: `pattern = "/home/raw/{folders}"` lists each folder of `/home/raw` with its scans, and `pattern = "/home/raw/"` lists the scans under `/home/raw`.
 
-### Detailed layout (`[data_browser]`)
+### Old layout (`[data_browser]`, deprecated)
 
-### How it works
-
-Each proposal maps to a directory under `base_path`. Below proposals, the browser traverses the levels you define — each level lists subdirectories of its parent, optionally descending into a fixed intermediate subdirectory first (`subdir`). At the leaf of the last level, it searches for dataset master files matching `file_suffix`.
-
-### Configuration
+The older `[data_browser]` section (`proposal_source`, `[[data_browser.levels]]`, `datasets`) still works but is deprecated and will be removed. When pumpkin starts with it, it prints the equivalent `[browser]` section to paste in its place. For the old default layout that is:
 
 ```toml
-[data_browser]
-recent_monitored_max = 20   # "Recent scans" files remembered (default 20; 0 = none)
-
-[data_browser.proposal_source]
-base_path          = "/data/visitors/biomax"
-# OS group suffix used to identify proposals: "20240001-group" → proposal "20240001"
-group_suffix       = "-group"
-# Required digit count for the proposal ID (0 = no constraint)
-proposal_id_digits = 8
-
-# One [[data_browser.levels]] block per directory level between proposals and datasets.
-# Omit all levels to browse datasets directly under each proposal directory.
-
-[[data_browser.levels]]
-label        = "dates"    # shown in the filter bar hint
-date_only    = true       # hide directories whose names are not YYYYMMDD
-date_dir_len = 8
-sort_desc    = true       # show most recent dates first
-
-[[data_browser.levels]]
-label  = "samples"
-subdir = "raw"            # descend into visit/raw/ before listing sample directories
-
-[data_browser.datasets]
-file_suffix  = "_master.h5"   # filename suffix that identifies dataset master files
-search_depth = 2              # how many subdirectory levels to search for master files
-```
-
-The example above produces this layout:
-```
-/data/visitors/biomax/
-└── 20240001/           ← proposal (from OS group "20240001-group")
-    └── 20240315/       ← date level (date_only = true)
-        └── raw/        ← fixed subdir from levels[1].subdir
-            └── lyso/   ← sample level
-                └── lyso_1_master.h5
-```
-
-### Examples
-
-**Flat layout — proposal → sample → files (no date level):**
-```toml
-[data_browser.proposal_source]
-base_path          = "/data/xrd"
-group_suffix       = "-xrd"
-proposal_id_digits = 6
-
-[[data_browser.levels]]
-label = "samples"
-
-[data_browser.datasets]
-file_suffix  = "_master.h5"
-search_depth = 1
-```
-
-**Datasets directly under proposals (no intermediate levels):**
-```toml
-[data_browser.proposal_source]
-base_path          = "/mnt/detector/runs"
-group_suffix       = "-users"
-proposal_id_digits = 0   # accept any non-empty prefix
-
-# No [[data_browser.levels]] entries
-
-[data_browser.datasets]
-file_suffix  = "_master.h5"
-search_depth = 3
+[browser]
+pattern = "/data/visitors/biomax/{group:*-group}/{date}/raw/{samples}/"
+files = ["*_master.h5"]
+depth = 2
+proposal_digits = 8
 ```
 
 ## Remote Control

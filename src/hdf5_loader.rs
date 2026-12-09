@@ -67,6 +67,7 @@ impl Hdf5Series {
             exposure_time,
             name_pattern: Some(master_path.to_string_lossy().into_owned()),
             data_collection_date,
+            nimages: Some(nimages),
             ntrigger: Some(ntrigger),
             ..Default::default()
         };
