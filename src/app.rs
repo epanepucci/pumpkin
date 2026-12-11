@@ -2055,7 +2055,7 @@ impl PumpkinApp {
 
         // Dozor toggle button — shown whenever dozor data is loaded.
         if self.dozor_data.is_some() {
-            let label = if self.dozor_collapsed { "▲ Dozor" } else { "▼ Dozor" };
+            let label = if self.dozor_collapsed { "⏶ Dozor" } else { "⏷ Dozor" };
             let btn_w = 58.0_f32;
             let btn_h = 15.0_f32;
             let btn_rect = egui::Rect::from_min_size(

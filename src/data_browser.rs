@@ -533,7 +533,7 @@ fn filter_bar(ui: &mut egui::Ui, value: &mut String, hint: &str) {
                 .hint_text(hint)
                 .font(egui::TextStyle::Small),
         );
-        if !value.is_empty() && ui.button("✕").on_hover_text("Clear filter").clicked() {
+        if !value.is_empty() && ui.button("🗙").on_hover_text("Clear filter").clicked() {
             value.clear();
         }
     });
@@ -541,7 +541,7 @@ fn filter_bar(ui: &mut egui::Ui, value: &mut String, hint: &str) {
 }
 
 fn tree_row(ui: &mut egui::Ui, open: bool, label: &str) -> bool {
-    let icon = if open { "▼" } else { "▶" };
+    let icon = if open { "⏷" } else { "⏵" };
     let response = ui.selectable_label(false, format!("{icon} {label}"));
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
     response.clicked()

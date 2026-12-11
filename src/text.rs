@@ -44,3 +44,47 @@ mod tests {
         assert!(out.starts_with("abcd") && out.ends_with("wxyz") && out.contains("..."));
     }
 }
+
+#[cfg(test)]
+mod glyph_tests {
+    /// Every non-ASCII character in the app's string literals (outside comments and
+    /// test modules) must be in egui's built-in fonts, which pumpkin uses as they are:
+    /// egui has no fallback to system fonts, so a missing glyph just doesn't render.
+    #[test]
+    fn ui_text_glyphs_are_in_the_default_fonts() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(Default::default(), |_| {});
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut missing = Vec::new();
+        let mut checked = 0;
+        let mut stack = vec![src];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|e| e != "rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                let code = text.split("#[cfg(test)]").next().unwrap();
+                for (n, line) in code.lines().enumerate() {
+                    let line = line.split("//").next().unwrap();
+                    for c in line.chars().filter(|c| !c.is_ascii()) {
+                        checked += 1;
+                        let s = c.to_string();
+                        for font in [egui::FontId::proportional(12.0), egui::FontId::monospace(12.0)] {
+                            if !ctx.fonts_mut(|f| f.has_glyphs(&font, &s)) {
+                                missing.push(format!("{c:?} (U+{:04X}, {:?}) at {}:{}", c as u32, font.family, path.display(), n + 1));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 0, "found no non-ASCII text to check");
+        assert!(missing.is_empty(), "glyphs missing from egui's default fonts:\n{}", missing.join("\n"));
+    }
+}
