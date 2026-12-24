@@ -55,6 +55,13 @@ pub struct MonitorBatch {
     pub metadata: FrameMetadata,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MonitorStatus {
+    Waiting,
+    Live,
+    Error,
+}
+
 /// Spawn a background task that polls the monitor buffer list and sends decoded
 /// frames over a `watch` channel.
 ///
@@ -63,6 +70,7 @@ pub struct MonitorBatch {
 pub fn start_monitor_task(
     cfg: MonitorConfig,
     mut period_rx: watch::Receiver<u64>,
+    status: watch::Sender<MonitorStatus>,
 ) -> watch::Receiver<Option<MonitorBatch>> {
     let (tx, rx) = watch::channel(None);
 
@@ -74,6 +82,7 @@ pub fn start_monitor_task(
         {
             Ok(c) => c,
             Err(e) => {
+                let _ = status.send(MonitorStatus::Error);
                 eprintln!("Monitor: failed to build HTTP client");
                 eprintln!("Monitor:   Display : {e}");
                 eprintln!("Monitor:   Debug   : {e:?}");
@@ -122,13 +131,15 @@ pub fn start_monitor_task(
             let buffer_list = match fetch_buffer_list(&client, &list_url).await {
                 Ok(list) => list,
                 Err(e) => {
+                    let _ = status.send(MonitorStatus::Error);
                     eprintln!("Monitor: buffer list error: {e}");
                     tokio::time::sleep(Duration::from_secs(1)).await;
                     continue;
                 }
             };
 
-            let Some((series_id, image_ids)) = buffer_list.last().cloned() else {
+            let Some((series_id, image_ids)) = buffer_list.last().filter(|(_, ids)| !ids.is_empty()).cloned() else {
+                let _ = status.send(MonitorStatus::Waiting);
                 poll_sleep(period_ms, &mut period_rx).await;
                 continue;
             };
@@ -138,6 +149,7 @@ pub fn start_monitor_task(
             let new_series = Some(series_id) != known_series_id;
             let changed = new_series || image_count != known_image_count || last_image_id != known_last_image_id;
             if !changed {
+                let _ = status.send(MonitorStatus::Live);
                 poll_sleep(period_ms, &mut period_rx).await;
                 continue;
             }
@@ -167,7 +179,10 @@ pub fn start_monitor_task(
                 }
             }
 
-            if !frames.is_empty() {
+            if frames.is_empty() {
+                let _ = status.send(MonitorStatus::Error);
+            } else {
+                let _ = status.send(MonitorStatus::Live);
                 known_series_id = Some(series_id);
                 known_image_count = image_count;
                 known_last_image_id = last_image_id;

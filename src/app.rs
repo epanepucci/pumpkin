@@ -1,22 +1,25 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use egui::{CentralPanel, Context, Key, KeyboardShortcut, Modifiers, ScrollArea, SidePanel, Ui};
+use egui::{CentralPanel, Context, Key, KeyboardShortcut, Modifiers, Ui};
 use egui_file_dialog::FileDialog;
 use tokio::sync::watch;
 
 use crate::contrast::{ContrastState, AUTO_CONTRAST_MIN_SPAN, auto_contrast, auto_contrast_region};
 use crate::frame::{Frame, FrameMetadata};
-use crate::frame_loader::{FrameLoader, LoadKey};
+use crate::frame_loader::{FileSeries, FrameLoader, LoadKey};
 use crate::hdf5_loader::Hdf5Series;
 use crate::line_profile::{self, LineProfilePeak};
 use crate::image_render::{Colormap, ImageTexture, ToneMapParams};
-use crate::monitor::{MonitorBatch, MonitorConfig, start_monitor_task};
+use crate::monitor::{MonitorBatch, MonitorConfig, MonitorStatus, start_monitor_task};
 use crate::monitor_prefetch::MonitorPrefetcher;
 use crate::viewport::{self, OverlaySettings, ViewState};
 
+mod layout;
+
 pub struct PumpkinApp {
     frame: Option<Arc<Frame>>,
+    monitor_status_rx: Option<watch::Receiver<MonitorStatus>>,
     frame_rx: Option<watch::Receiver<Option<MonitorBatch>>>,
 
     image_texture: ImageTexture,
@@ -64,9 +67,9 @@ pub struct PumpkinApp {
     monitor_selected_id: Option<u64>,
     /// Detector metadata for the current series (used when fetching on-demand frames).
     monitor_series_meta: FrameMetadata,
-    /// Channel for on-demand frame fetches triggered from the frame browser.
-    on_demand_tx: std::sync::mpsc::SyncSender<Frame>,
-    on_demand_rx: std::sync::mpsc::Receiver<Frame>,
+    /// Replacing this receiver cancels a superseded history request.
+    history_request: Option<tokio::sync::oneshot::Receiver<anyhow::Result<Frame>>>,
+    frame_error: Option<String>,
     /// VRAM cache for tone-mapped monitor frames.
     monitor_prefetcher: MonitorPrefetcher,
     /// Contrast params last used to submit monitor prefetch requests; invalidate on change.
@@ -78,20 +81,17 @@ pub struct PumpkinApp {
     /// texture never overwrites what the user explicitly selected.
     on_demand_active: bool,
 
-    /// Open HDF5 series, if any.
-    hdf5_series: Option<Hdf5Series>,
+    file_series: Option<FileSeries>,
     /// Background reader/cache for the open series; `None` when no series is open.
-    hdf5_loader: Option<FrameLoader>,
+    frame_loader: Option<FrameLoader>,
     /// The frame the user last asked for that has not arrived yet.
-    hdf5_awaiting: Option<LoadKey>,
+    awaiting: Option<LoadKey>,
     egui_ctx: egui::Context,
-    /// Path to the master file (kept for the prefetch thread to open its own handle).
-    hdf5_master_path: Option<std::path::PathBuf>,
-    /// Current frame index within the HDF5 series (always a multiple of hdf5_grouping).
-    hdf5_frame_index: usize,
+    /// Current frame index within the file series (always a multiple of hdf5_grouping).
+    frame_index: usize,
     /// Number of consecutive frames to sum before displaying.
     hdf5_grouping: usize,
-    /// Movie mode: auto-advance through the HDF5 series (never active in monitor mode).
+    /// Movie mode: auto-advance through the file series (never active in monitor mode).
     movie_playing: bool,
     movie_fps: f32,
     movie_last_advance: std::time::Instant,
@@ -114,8 +114,10 @@ pub struct PumpkinApp {
     auto_region: bool,
     lock_zoom: bool,
     zoom_speed: f32,
-    /// Which accordion section is currently open: 0 = Data browser, 1 = Current dataset, 2 = Eiger Tools.
-    active_panel: usize,
+    editing_mask: bool,
+    show_browser: bool,
+    show_inspector: bool,
+    monitor_hold: bool,
     show_help: bool,
     show_panel: bool,
     show_actions: bool,
@@ -215,10 +217,10 @@ impl PumpkinApp {
         tools_password_hash: Option<String>,
         eiger_tools_enabled: bool,
     ) -> Self {
-        let (on_demand_tx, on_demand_rx) = std::sync::mpsc::sync_channel(4);
         let mut app = Self {
             frame: None,
             frame_rx: None,
+            monitor_status_rx: None,
             image_texture: ImageTexture::default(),
             frame_generation: 0,
             view: ViewState::default(),
@@ -242,18 +244,17 @@ impl PumpkinApp {
             monitor_image_ids: Vec::new(),
             monitor_selected_id: None,
             monitor_series_meta: FrameMetadata::default(),
-            on_demand_tx,
-            on_demand_rx,
+            history_request: None,
+            frame_error: None,
             monitor_prefetcher: MonitorPrefetcher::new(),
             monitor_contrast: None,
             monitor_prefetch_pending: false,
             on_demand_active: false,
-            hdf5_series: None,
-            hdf5_loader: None,
-            hdf5_awaiting: None,
+            file_series: None,
+            frame_loader: None,
+            awaiting: None,
             egui_ctx: cc.egui_ctx.clone(),
-            hdf5_master_path: None,
-            hdf5_frame_index: 0,
+            frame_index: 0,
             hdf5_grouping: 1,
             movie_playing: false,
             movie_fps: 10.0,
@@ -269,7 +270,10 @@ impl PumpkinApp {
             auto_region: false,
             lock_zoom: true,
             zoom_speed: 0.006,
-            active_panel: 1,
+            editing_mask: false,
+            show_browser: false,
+            show_inspector: true,
+            monitor_hold: false,
             show_help: false,
             show_panel: true,
             show_actions: false,
@@ -393,11 +397,7 @@ impl PumpkinApp {
     pub fn load_hdf5_master(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
         let series = Hdf5Series::open(path)?;
         let first = series.load_frame(0)?;
-        self.hdf5_master_path = Some(path.to_path_buf());
-        self.hdf5_series = Some(series);
-        self.hdf5_loader = Some(FrameLoader::spawn(path.to_path_buf(), self.egui_ctx.clone()));
-        self.hdf5_awaiting = None;
-        self.hdf5_frame_index = 0;
+        self.set_series(Some(FileSeries::Hdf5(path.to_owned(), series.total_frames)), 0);
         self.on_new_frame(Arc::new(first));
         self.dozor_data = crate::dozor::find_dozor_json(path)
             .and_then(|p| crate::dozor::load_dozor(&p));
@@ -405,26 +405,39 @@ impl PumpkinApp {
         Ok(())
     }
 
-    /// Open `path` as a single CBF image, or otherwise as an HDF5 master.
+    /// Open `path` as a CBF image, or otherwise as an HDF5 master.
     pub fn load_image_file(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
         if crate::cbf_loader::is_cbf_path(path) { self.load_cbf_file(path) } else { self.load_hdf5_master(path) }
     }
 
-    /// Show a single CBF image, discarding any open HDF5 series.
-    pub fn load_cbf_file(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
-        let frame = crate::cbf_loader::load_cbf(path)?;
+    fn set_series(&mut self, source: Option<FileSeries>, index: usize) {
         self.movie_playing = false;
-        self.hdf5_master_path = None;
-        self.hdf5_series = None;
-        self.hdf5_loader = None;
-        self.hdf5_awaiting = None;
-        self.hdf5_frame_index = 0;
-        self.on_new_frame(Arc::new(frame));
+        self.history_request = None;
+        self.frame_error = None;
+        self.frame_loader = source.as_ref().filter(|s| matches!(s, FileSeries::Hdf5(..)) || s.len() > 1)
+            .map(|s| FrameLoader::spawn(s.clone(), self.egui_ctx.clone()));
+        self.file_series = source;
+        self.awaiting = None;
+        self.frame_index = index;
+        self.hdf5_grouping = 1;
         self.dozor_data = None;
+    }
+
+    pub fn load_cbf_file(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
+        let frame = if let Some((series, index)) = crate::cbf_loader::CbfSeries::discover(path) {
+            let frame = series.load(index)?;
+            self.set_series(Some(FileSeries::Cbf(Arc::new(series))), index);
+            frame
+        } else {
+            let frame = crate::cbf_loader::load_cbf(path)?;
+            self.set_series(None, 0);
+            frame
+        };
+        self.on_new_frame(Arc::new(frame));
         Ok(())
     }
 
-    /// Start or stop movie mode. Only available for an HDF5 series outside monitor mode.
+    /// Start or stop movie mode. Only available for a file series outside monitor mode.
     /// Starting on the last group rewinds to the first frame.
     fn toggle_movie(&mut self) {
         if self.movie_playing {
@@ -434,7 +447,7 @@ impl PumpkinApp {
         self.start_movie_playback();
     }
 
-    /// Begin movie playback at `self.movie_fps`. Only available for an HDF5 series
+    /// Begin movie playback at `self.movie_fps`. Only available for a file series
     /// outside monitor mode. Starting on the last group rewinds to the first frame.
     fn start_movie_playback(&mut self) {
         if self.connected {
@@ -451,11 +464,11 @@ impl PumpkinApp {
     }
 
     fn start_movie_playback_inner(&mut self) {
-        let Some(total) = self.hdf5_series.as_ref().map(|s| s.total_frames) else { return };
+        let Some(total) = self.file_series.as_ref().map(FileSeries::len).filter(|&n| n > 1) else { return };
         let grouping = self.hdf5_grouping.max(1);
-        if self.hdf5_frame_index + grouping >= total && total > grouping {
-            self.hdf5_frame_index = 0;
-            self.load_hdf5_grouped(0);
+        if self.frame_index + grouping >= total && total > grouping {
+            self.frame_index = 0;
+            self.request_frame(0);
         }
         self.movie_playing = true;
         self.movie_last_advance = std::time::Instant::now();
@@ -464,12 +477,10 @@ impl PumpkinApp {
     /// Stop movie playback, discard the on-demand HDF5 series, and resume showing
     /// the live-monitored frames.
     fn stop_movie_and_resume_monitoring(&mut self) {
-        self.movie_playing = false;
+        self.monitor_hold = false;
+        self.last_interaction_time = None;
         self.on_demand_active = false;
-        self.hdf5_series = None;
-        self.hdf5_loader = None;
-        self.hdf5_awaiting = None;
-        self.hdf5_master_path = None;
+        self.set_series(None, 0);
         self.monitor_selected_id = self.monitor_image_ids.last().copied();
         self.monitor_frame_index = self.monitor_frames.len().saturating_sub(1);
         self.monitor_prefetcher.invalidate();
@@ -481,45 +492,48 @@ impl PumpkinApp {
     /// Show the frame (or group of `hdf5_grouping` frames) starting at `start_index`.
     ///
     /// Cached frames are shown immediately; otherwise the read happens on the
-    /// loader thread and `poll_hdf5_loader` displays the result when it arrives.
-    fn load_hdf5_grouped(&mut self, start_index: usize) {
+    /// loader thread and `poll_frame_loader` displays the result when it arrives.
+    fn request_frame(&mut self, start_index: usize) {
+        self.frame_error = None;
         let key = LoadKey::new(start_index, self.hdf5_grouping, self.effective_saturation());
-        let Some(ref loader) = self.hdf5_loader else { return };
+        let Some(ref loader) = self.frame_loader else { return };
         if let Some(frame) = loader.get(key) {
-            self.hdf5_awaiting = None;
-            self.on_new_frame(frame);
+            self.awaiting = None;
+            self.display_frame(frame);
             self.prefetch_after(key);
         } else {
-            self.hdf5_awaiting = Some(key);
+            self.awaiting = Some(key);
             loader.request(key);
         }
     }
 
     /// Read ahead the group after `key` so stepping or playing forward is instant.
     fn prefetch_after(&self, key: LoadKey) {
-        let (Some(loader), Some(series)) = (&self.hdf5_loader, &self.hdf5_series) else { return };
+        let (Some(loader), Some(series)) = (&self.frame_loader, &self.file_series) else { return };
         let next = key.start + key.grouping;
-        if next < series.total_frames {
+        if next < series.len() {
             loader.prefetch(LoadKey::new(next, self.hdf5_grouping, self.effective_saturation()));
         }
     }
 
     /// Display the awaited frame once the loader thread delivers it.
-    fn poll_hdf5_loader(&mut self) {
-        let Some(ref mut loader) = self.hdf5_loader else { return };
+    fn poll_frame_loader(&mut self) {
+        let Some(ref mut loader) = self.frame_loader else { return };
         for loaded in loader.poll() {
             match loaded.result {
-                Ok(frame) if self.hdf5_awaiting == Some(loaded.key) => {
-                    self.hdf5_awaiting = None;
-                    self.on_new_frame(frame);
+                Ok(frame) if self.awaiting == Some(loaded.key) => {
+                    self.awaiting = None;
+                    self.display_frame(frame);
                     self.prefetch_after(loaded.key);
                 }
                 Ok(_) => {}
                 Err(e) => {
-                    if self.hdf5_awaiting == Some(loaded.key) {
-                        self.hdf5_awaiting = None;
+                    if self.awaiting == Some(loaded.key) {
+                        self.awaiting = None;
+                        self.movie_playing = false;
+                        self.frame_error = Some(e.clone());
                     }
-                    eprintln!("HDF5 frame {}: {e}", loaded.key.start);
+                    eprintln!("File frame {}: {e}", loaded.key.start);
                 }
             }
         }
@@ -533,8 +547,6 @@ impl PumpkinApp {
         }
     }
 
-    /// True if the monitor live display should be paused because the user
-    /// interacted with the viewport recently (within `monitor_pause_ms`).
     /// Current tone-mapping parameters (contrast settings plus effective saturation).
     fn tone_params(&self) -> ToneMapParams {
         ToneMapParams {
@@ -574,7 +586,7 @@ impl PumpkinApp {
             .resizable(false)
             .open(&mut open)
             .show(ctx, |ui| {
-                ui.label("Frame number:");
+                ui.label(if matches!(self.file_series, Some(FileSeries::Cbf(_))) { "CBF image number:" } else { "Frame index (from 0):" });
 
                 let response = ui.text_edit_singleline(&mut self.goto_frame_input);
 
@@ -613,10 +625,17 @@ impl PumpkinApp {
     }
 
     fn do_goto_frame(&mut self, frame: usize) {
+        let index = match &self.file_series {
+            Some(FileSeries::Cbf(series)) => {
+                let Some(i) = series.files.iter().position(|f| f.0 == frame) else { return };
+                i
+            }
+            Some(FileSeries::Hdf5(_, n)) => frame.min(n.saturating_sub(1)),
+            None => return,
+        };
         let grouping = self.hdf5_grouping.max(1);
-        let snapped = (frame / grouping) * grouping;
-        self.hdf5_frame_index = snapped;
-        self.load_hdf5_grouped(snapped);
+        self.frame_index = index / grouping * grouping;
+        self.request_frame(self.frame_index);
     }
 
     pub fn open_hdf5_dialog(&mut self) {
@@ -647,8 +666,8 @@ impl PumpkinApp {
                     ui.label("Ctrl+S"); ui.label("Save current image as PNG"); ui.end_row();
                     ui.label("Ctrl+C"); ui.label("Copy current image to clipboard"); ui.end_row();
                     ui.label("Ctrl+Q"); ui.label("Quit"); ui.end_row();
-                    ui.label("Tab"); ui.label("Hide / show side panel"); ui.end_row();
-                    ui.label("Ctrl+P"); ui.label("Play / stop movie (HDF5 only)"); ui.end_row();
+                    ui.label("Tab"); ui.label("Hide / show controls"); ui.end_row();
+                    ui.label("Ctrl+P"); ui.label("Play / stop movie (HDF5 / CBF)"); ui.end_row();
                     ui.label("Ctrl+R"); ui.label("Toggle resolution rings"); ui.end_row();
                     ui.label("Ctrl+I"); ui.label("Toggle intensity profiles"); ui.end_row();
                     if self.eiger_tools_enabled {
@@ -879,7 +898,7 @@ impl PumpkinApp {
     /// Load `path` as the HDF5 master, unless it's already the one loaded. Returns
     /// `Err` (after logging) if loading fails.
     fn ensure_hdf5_master(&mut self, path: &std::path::Path) -> Result<(), String> {
-        if self.hdf5_master_path.as_deref() == Some(path) {
+        if matches!(&self.file_series, Some(FileSeries::Hdf5(master, _)) if master == path) {
             return Ok(());
         }
         self.load_hdf5_master(path).map_err(|e| {
@@ -909,13 +928,13 @@ impl PumpkinApp {
                 let frame = frame.saturating_sub(1);
                 let grouping = self.hdf5_grouping.max(1);
                 let snapped = (frame / grouping) * grouping;
-                let snapped = if let Some(ref s) = self.hdf5_series {
-                    snapped.min(s.total_frames.saturating_sub(1))
+                let snapped = if let Some(ref s) = self.file_series {
+                    snapped.min(s.len().saturating_sub(1))
                 } else {
                     snapped
                 };
-                self.hdf5_frame_index = snapped;
-                self.load_hdf5_grouped(snapped);
+                self.frame_index = snapped;
+                self.request_frame(snapped);
                 // Hold the live monitor display in place while showing a remote HDF5 frame.
                 // on_monitor_batch clears this when a new detector series is detected.
                 self.on_demand_active = true;
@@ -954,10 +973,7 @@ impl PumpkinApp {
             }
             // New series: always go live, discard any on-demand or remote HDF5 selection.
             self.on_demand_active = false;
-            self.hdf5_series = None;
-            self.hdf5_loader = None;
-            self.hdf5_awaiting = None;
-            self.hdf5_master_path = None;
+            self.set_series(None, 0);
             self.monitor_selected_id = self.monitor_image_ids.last().copied();
             self.monitor_frame_index = self.monitor_frames.len().saturating_sub(1);
             if !self.lock_zoom {
@@ -967,7 +983,7 @@ impl PumpkinApp {
             // Keep current index, clamped to valid range.
             self.monitor_frame_index = self.monitor_frame_index.min(self.monitor_frames.len().saturating_sub(1));
             // Don't reset the user's pulldown selection while they're viewing a specific frame.
-            if !self.on_demand_active {
+            if !self.on_demand_active && !self.interaction_paused() {
                 self.monitor_selected_id = self.monitor_image_ids.last().copied();
             }
         }
@@ -1001,26 +1017,31 @@ impl PumpkinApp {
     }
 
     fn connect(&mut self) {
-        self.movie_playing = false;
-        self.hdf5_series = None;
-        self.hdf5_loader = None;
-        self.hdf5_awaiting = None;
-        self.hdf5_master_path = None;
-        self.dozor_data = None;
+        self.on_demand_active = false;
+        self.last_interaction_time = None;
+        self.set_series(None, 0);
         let cfg = MonitorConfig {
             dcu_url: self.dcu_url.clone(),
             api_version: "1.8.0".to_string(),
         };
         let (period_tx, period_rx) = tokio::sync::watch::channel(self.poll_period_ms);
-        self.frame_rx = Some(start_monitor_task(cfg, period_rx));
+        let (status_tx, status_rx) = watch::channel(MonitorStatus::Waiting);
+        self.monitor_status_rx = Some(status_rx);
+        self.frame_rx = Some(start_monitor_task(cfg, period_rx, status_tx));
         self.monitor_ctl_tx = Some(period_tx);
         self.connected = true;
     }
 
     fn disconnect(&mut self) {
         self.frame_rx = None;
+        self.monitor_status_rx = None;
         self.monitor_ctl_tx = None;
         self.connected = false;
+        self.monitor_hold = false;
+        self.history_request = None;
+        self.frame_error = None;
+        self.monitor_image_ids.clear();
+        self.monitor_selected_id = None;
         self.monitor_frames.clear();
         self.monitor_series_id = None;
         self.monitor_frame_index = 0;
@@ -1110,7 +1131,7 @@ impl PumpkinApp {
         eprintln!("Copied image to clipboard");
     }
 
-    fn fetch_monitor_frame_on_demand(&self, image_id: u64) {
+    fn fetch_monitor_frame_on_demand(&mut self, image_id: u64) {
         let Some(series_id) = self.monitor_series_id else {
             eprintln!("On-demand: no active series, ignoring request for image {image_id}");
             return;
@@ -1118,27 +1139,42 @@ impl PumpkinApp {
         let url = format!("{}/monitor/api/1.8.0/images/{}/{}", self.dcu_url, series_id, image_id);
         eprintln!("On-demand: spawning fetch for {series_id}/{image_id} via {url}");
         let meta = self.monitor_series_meta.clone();
-        let tx = self.on_demand_tx.clone();
+        let (mut tx, rx) = tokio::sync::oneshot::channel();
+        self.history_request = Some(rx);
+        self.frame_error = None;
         tokio::spawn(async move {
             let client = reqwest::Client::new();
-            eprintln!("On-demand: GET {url}");
-            match crate::monitor::fetch_tiff(&client, &url).await {
-                Ok(mut frame) => {
-                    eprintln!("On-demand: fetch OK for {series_id}/{image_id}, sending to main thread");
-                    frame.metadata = meta;
-                    frame.metadata.image_number = Some(image_id as i64);
-                    if tx.try_send(frame).is_err() {
-                        eprintln!("On-demand: channel full or disconnected, frame {series_id}/{image_id} dropped");
-                    }
+            tokio::select! {
+                _ = tx.closed() => {}
+                result = crate::monitor::fetch_tiff(&client, &url) => {
+                    let _ = tx.send(result.map(|mut frame| {
+                        frame.metadata = meta;
+                        frame.metadata.image_number = Some(image_id as i64);
+                        frame
+                    }));
                 }
-                Err(e) => eprintln!("On-demand: fetch FAILED {series_id}/{image_id}: {e}"),
             }
         });
     }
 
-    /// True while the Eiger Tools section is selected and unlocked.
+    fn poll_history(&mut self) {
+        use tokio::sync::oneshot::error::TryRecvError;
+        let Some(rx) = self.history_request.as_mut() else { return };
+        match rx.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Closed) => self.frame_error = Some("History request cancelled".into()),
+            Ok(Err(e)) => self.frame_error = Some(e.to_string()),
+            Ok(Ok(frame)) => {
+                self.monitor_prefetcher.invalidate();
+                self.display_frame(Arc::new(frame));
+            }
+        }
+        self.history_request = None;
+    }
+
     fn tools_open(&self) -> bool {
-        self.eiger_tools_enabled && self.active_panel == 2 && self.tools_lock.is_unlocked()
+        self.show_panel && self.show_inspector && self.eiger_tools_enabled
+            && self.editing_mask && self.tools_lock.is_unlocked()
     }
 
     /// Draw a styled accordion header. Returns true if it was clicked.
@@ -1179,13 +1215,9 @@ impl PumpkinApp {
         response.clicked()
     }
 
-    fn show_left_panel(&mut self, ui: &mut Ui) -> Option<std::path::PathBuf> {
-        let mut panel_action: Option<std::path::PathBuf> = None;
-
-        // -- Current dataset --
-        if Self::accordion_header(ui, "Current dataset", self.active_panel == 1) { self.active_panel = 1; }
-        if self.active_panel == 1 {
-
+    fn show_inspector_panel(&mut self, ui: &mut Ui) {
+        if Self::accordion_header(ui, "Current dataset", !self.editing_mask) { self.editing_mask = false; }
+        if !self.editing_mask {
         ui.add_space(4.0);
         ui.heading("Metadata");
         if let Some(ref frame) = self.frame {
@@ -1225,126 +1257,6 @@ impl PumpkinApp {
             });
         } else {
             ui.label("No image loaded.");
-        }
-
-        ui.separator();
-        // HDF5 Frame browser
-        if let Some(ref series) = self.hdf5_series {
-            ui.heading("HDF5 frame browser");
-            let total = series.total_frames;
-            let grouping = self.hdf5_grouping.max(1);
-            let n_groups = (total / grouping).max(1);
-
-            ui.horizontal(|ui| {
-                ui.label(format!("{total} frames"));
-                ui.separator();
-                ui.label("Grouping:");
-                let old_grouping = self.hdf5_grouping;
-                ui.add(egui::DragValue::new(&mut self.hdf5_grouping).range(1..=total).speed(0.1));
-                if self.hdf5_grouping != old_grouping {
-                    // Snap frame index to the new group boundary.
-                    let g = self.hdf5_grouping.max(1);
-                    self.hdf5_frame_index = (self.hdf5_frame_index / g) * g;
-                }
-            });
-
-            let old_index = self.hdf5_frame_index;
-            let mut toggle_movie = false;
-
-            let mut group_idx = self.hdf5_frame_index / grouping;
-            if ui.add(egui::Slider::new(&mut group_idx, 0..=n_groups.saturating_sub(1)).text("group")).changed() {
-                self.hdf5_frame_index = group_idx * grouping;
-            }
-
-            ui.horizontal(|ui| {
-                let btn_size = egui::vec2(24.0, 24.0);
-                if ui.add(egui::Button::new("◀").min_size(btn_size)).on_hover_text("Previous frame").clicked() && self.hdf5_frame_index >= grouping {
-                    self.hdf5_frame_index -= grouping;
-                }
-                if ui.add(egui::Button::new("▶").min_size(btn_size)).on_hover_text("Next frame").clicked() && self.hdf5_frame_index + grouping < total {
-                    self.hdf5_frame_index += grouping;
-                }
-                if ui.add(egui::Button::new("|◀").min_size(btn_size)).on_hover_text("First frame").clicked() {
-                    self.hdf5_frame_index = 0;
-                }
-                if ui.add(egui::Button::new("▶|").min_size(btn_size)).on_hover_text("Last frame").clicked() {
-                    self.hdf5_frame_index = (n_groups - 1) * grouping;
-                }
-                ui.separator();
-                let label = if self.movie_playing { "⏸ Stop" } else { "🎞 Movie" };
-                if ui.add_enabled(!self.connected, egui::Button::new(label))
-                    .on_hover_text("Play through the series (Ctrl+P)")
-                    .clicked()
-                {
-                    toggle_movie = true;
-                }
-                ui.add(egui::DragValue::new(&mut self.movie_fps).range(0.5..=60.0).speed(0.1).suffix(" fps"));
-            });
-
-            if self.hdf5_frame_index != old_index || self.hdf5_grouping != grouping {
-                self.load_hdf5_grouped(self.hdf5_frame_index);
-            }
-            if toggle_movie {
-                self.toggle_movie();
-            }
-        }
-
-        // Monitor frame browser.
-        else if !self.monitor_image_ids.is_empty() {
-            let series_id = self.monitor_series_id.unwrap_or(0);
-            ui.horizontal(|ui| {
-                ui.heading("Monitor browser");
-                if self.is_idle_paused() {
-                    ui.label(egui::RichText::new("⏸ idle").color(egui::Color32::GRAY).small());
-                } else if self.interaction_paused() {
-                    ui.label(egui::RichText::new("⏸ paused").color(egui::Color32::YELLOW).small());
-                } else if self.on_demand_active {
-                    ui.label(egui::RichText::new("browsing").color(egui::Color32::from_rgb(100, 180, 255)).small());
-                }
-            });
-            ui.label(format!("Series {series_id} — {} images", self.monitor_image_ids.len()));
-
-            let prev_selected = self.monitor_selected_id;
-
-            // Find the position of the currently selected ID in the list.
-            let cur_pos = self.monitor_selected_id
-                .and_then(|id| self.monitor_image_ids.iter().position(|&x| x == id));
-
-            ui.horizontal(|ui| {
-                let can_prev = cur_pos.map_or(false, |p| p > 0);
-                let can_next = cur_pos.map_or(false, |p| p + 1 < self.monitor_image_ids.len());
-                if ui.add_enabled(can_prev, egui::Button::new(egui::RichText::new("◀").size(36.0)).min_size(egui::vec2(80.0, 60.0)).corner_radius(10))
-                    .on_hover_text("Previous frame")
-                    .clicked()
-                {
-                    self.monitor_selected_id = Some(self.monitor_image_ids[cur_pos.unwrap() - 1]);
-                }
-                if ui.add_enabled(can_next, egui::Button::new(egui::RichText::new("▶").size(36.0)).min_size(egui::vec2(80.0, 60.0)).corner_radius(10))
-                    .on_hover_text("Next frame")
-                    .clicked()
-                {
-                    self.monitor_selected_id = Some(self.monitor_image_ids[cur_pos.unwrap() + 1]);
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label("Go to frame: ");
-                egui::ComboBox::from_label("")
-                    .selected_text(
-                        self.monitor_selected_id.map_or("—".to_string(), |id| id.to_string()),
-                    )
-                    .show_ui(ui, |ui| {
-                        for &id in self.monitor_image_ids.iter().rev() {
-                            ui.selectable_value(&mut self.monitor_selected_id, Some(id), id.to_string());
-                        }
-                    });
-            });
-
-            if self.monitor_selected_id != prev_selected {
-                eprintln!("Frame browser: selection changed from {:?} to {:?}", prev_selected, self.monitor_selected_id);
-                if let Some(id) = self.monitor_selected_id {
-                    self.fetch_monitor_frame_on_demand(id);
-                }
-            }
         }
 
         ui.separator();
@@ -1533,11 +1445,11 @@ impl PumpkinApp {
                 );
             }
         }
-        } // end active_panel == 1
+        }
 
         // -- Eiger Tools (only when a DCU URL is configured) --
         if self.eiger_tools_enabled {
-            if Self::accordion_header(ui, "Eiger Tools", self.active_panel == 2) { self.active_panel = 2; }
+            if Self::accordion_header(ui, "Eiger Tools", self.editing_mask) { self.editing_mask = true; }
             if self.tools_open() {
                 self.mask_editor.show(ui, &self.dcu_url);
                 ui.add_space(4.0);
@@ -1545,22 +1457,11 @@ impl PumpkinApp {
                     self.tools_lock.lock();
                     self.mask_editor.cancel_confirm();
                 }
-            } else if self.active_panel == 2 {
+            } else if self.editing_mask {
                 self.tools_lock.show(ui);
             }
         }
 
-        // -- Data browser --
-        if let Some(ref mut db) = self.data_browser {
-            if Self::accordion_header(ui, "Data browser", self.active_panel == 0) { self.active_panel = 0; }
-            if self.active_panel == 0 {
-                if let Some(path) = db.show(ui) {
-                    panel_action = Some(path);
-                }
-            }
-        }
-
-        panel_action
     }
 
     /// Uptime, Actions and Help links, pinned to the bottom of the side panel.
@@ -1680,7 +1581,7 @@ impl PumpkinApp {
 
         // Center at 1:1 the first time a frame arrives.
         // Never move the view under the brush in the middle of a stroke.
-        if self.pending_fit && self.hdf5_frame_index == 0 && !self.mask_editor.is_stroking() {
+        if self.pending_fit && !self.mask_editor.is_stroking() {
             self.view.zoom_to_one_centered(frame.width as f32, frame.height as f32, available);
             self.pending_fit = false;
         }
@@ -1760,7 +1661,7 @@ impl PumpkinApp {
 
         let prefetched_id = if mask_only {
             mask_texture
-        } else if !self.on_demand_active {
+        } else if !self.monitor_hold && !self.on_demand_active {
             self.monitor_prefetcher
                 .get(self.monitor_frame_index)
                 .map(|h| h.id())
@@ -2084,7 +1985,7 @@ impl PumpkinApp {
         let mut chart_clicked_number: Option<usize> = None;
         if let (Some(data), Some(cresp)) = (&self.dozor_data, chart_response) {
             let crect = total_rect.with_min_y(available.max.y);
-            crate::dozor::draw_chart(ui.painter(), crect, data, self.hdf5_frame_index);
+            crate::dozor::draw_chart(ui.painter(), crect, data, self.frame_index);
             let dozor_frame_at = |pos: egui::Pos2| {
                 let first_number = data.frames.first()?.number as f32;
                 let last_number = data.frames.last()?.number as f32;
@@ -2117,8 +2018,7 @@ impl PumpkinApp {
         }
         // Apply chart navigation outside the dozor_data borrow.
         if let Some(number) = chart_clicked_number {
-            self.hdf5_frame_index = number;
-            self.load_hdf5_grouped(number);
+            self.do_goto_frame(number);
         }
     }
 
@@ -2319,11 +2219,11 @@ impl eframe::App for PumpkinApp {
         let rings_shortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::R);
         let projections_shortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::I);
 
-        // Movie mode never runs without an HDF5 series, nor against the live monitor
+        // Movie mode never runs without a file series, nor against the live monitor
         // display — but a remote-started movie is allowed to keep playing while
         // connected, since on_demand_active means it's showing the on-demand HDF5
         // series rather than the live feed.
-        if self.movie_playing && (self.hdf5_series.is_none() || (self.connected && !self.on_demand_active)) {
+        if self.movie_playing && (self.file_series.is_none() || (self.connected && !self.on_demand_active)) {
             self.movie_playing = false;
         }
         if ctx.input_mut(|i| i.consume_shortcut(&rings_shortcut)) {
@@ -2371,7 +2271,7 @@ impl eframe::App for PumpkinApp {
         self.show_actions_window(ctx);
         self.show_line_profile_window(ctx);
 
-        if ctx.input_mut(|i| i.consume_shortcut(&goto_shortcut)) {
+        if self.file_series.is_some() && ctx.input_mut(|i| i.consume_shortcut(&goto_shortcut)) {
             self.show_help = false;
             self.show_goto_frame = true;
             self.goto_frame_needs_focus = true;
@@ -2426,43 +2326,44 @@ impl eframe::App for PumpkinApp {
             i.pointer.hover_pos().map_or(false, |p| self.last_viewport_rect.contains(p))
         });
 
-        if let Some(ref series) = self.hdf5_series {
-            let total = series.total_frames;
+        if let Some(ref series) = self.file_series {
+            let total = series.len();
             let grouping = self.hdf5_grouping.max(1);
-            let old_index = self.hdf5_frame_index;
+            let old_index = self.frame_index;
 
             if mouse_over_viewport {
-                if ctx.input_mut(|i| i.consume_shortcut(&previous_image_shortcut)) && self.hdf5_frame_index >= grouping {
-                    self.hdf5_frame_index -= grouping;
+                if ctx.input_mut(|i| i.consume_shortcut(&previous_image_shortcut)) && self.frame_index >= grouping {
+                    self.frame_index -= grouping;
                 }
 
-                if ctx.input_mut(|i| i.consume_shortcut(&next_image_shortcut)) && self.hdf5_frame_index + grouping < total {
-                    self.hdf5_frame_index += grouping;
+                if ctx.input_mut(|i| i.consume_shortcut(&next_image_shortcut)) && self.frame_index + grouping < total {
+                    self.frame_index += grouping;
                 }
             }
 
-            if self.movie_playing {
+            if self.movie_playing && self.awaiting.is_none() {
                 let interval = std::time::Duration::from_secs_f32(1.0 / self.movie_fps.max(0.5));
                 let elapsed = self.movie_last_advance.elapsed();
                 if elapsed >= interval {
-                    if self.hdf5_frame_index + grouping < total {
-                        self.hdf5_frame_index += grouping;
+                    if self.frame_index + grouping < total {
+                        self.frame_index += grouping;
                         self.movie_last_advance = std::time::Instant::now();
                     } else {
                         self.movie_playing = false; // reached the end
                     }
                 }
-                if self.movie_playing {
-                    ctx.request_repaint_after(interval.saturating_sub(self.movie_last_advance.elapsed()));
-                }
             }
 
-            if self.hdf5_frame_index != old_index {
-                self.load_hdf5_grouped(self.hdf5_frame_index);
+            if self.frame_index != old_index {
+                self.request_frame(self.frame_index);
             }
         }
 
-        self.poll_hdf5_loader();
+        self.poll_frame_loader();
+        if self.movie_playing && self.awaiting.is_none() {
+            let interval = std::time::Duration::from_secs_f32(1.0 / self.movie_fps.max(0.5));
+            ctx.request_repaint_after(interval.saturating_sub(self.movie_last_advance.elapsed()));
+        }
 
         // Poll monitor prefetcher and upload any completed textures.
         if self.monitor_prefetcher.poll(ctx) {
@@ -2496,7 +2397,7 @@ impl eframe::App for PumpkinApp {
         }
         self.monitor_contrast = Some(cur_contrast);
 
-        let poll_got_frame = self.poll_new_frame();
+        let poll_got_frame = !self.monitor_hold && self.poll_new_frame();
         if poll_got_frame {
             ctx.request_repaint();
         }
@@ -2504,7 +2405,8 @@ impl eframe::App for PumpkinApp {
         // Pause just expired and the monitor hasn't delivered a new batch yet —
         // immediately display the last cached frame rather than waiting up to
         // poll_period_ms for the next poll.
-        if just_resumed && !poll_got_frame && !self.on_demand_active && !self.monitor_frames.is_empty() {
+        if !self.monitor_hold && just_resumed && !poll_got_frame && !self.on_demand_active && !self.monitor_frames.is_empty() {
+            self.monitor_selected_id = self.monitor_image_ids.last().copied();
             self.monitor_prefetcher.invalidate();
             self.monitor_prefetcher.submit_batch(
                 &self.monitor_frames,
@@ -2517,14 +2419,7 @@ impl eframe::App for PumpkinApp {
             }
         }
 
-        // Receive on-demand frames requested from the frame browser pulldown.
-        if let Ok(frame) = self.on_demand_rx.try_recv() {
-            eprintln!("On-demand: received frame, displaying image #{:?}", frame.metadata.image_number);
-            self.monitor_prefetcher.invalidate();
-            self.on_demand_active = true;
-            self.display_frame(Arc::new(frame));
-            ctx.request_repaint();
-        }
+        self.poll_history();
 
         // Receive remote commands (load HDF5 file + frame, or start/stop movie,
         // from an external client), acknowledging each one back over its socket.
@@ -2567,7 +2462,7 @@ impl eframe::App for PumpkinApp {
             let focused   = ctx.input(|i| i.viewport().focused.unwrap_or(true));
             let idle      = self.is_idle_paused();
 
-            let desired_period = if minimized || idle {
+            let desired_period = if minimized || idle || self.monitor_hold {
                 0 // paused — no fetches while hidden or idle
             } else if focused {
                 self.poll_period_ms
@@ -2576,7 +2471,9 @@ impl eframe::App for PumpkinApp {
             };
 
             if let Some(ref tx) = self.monitor_ctl_tx {
-                let _ = tx.send(desired_period);
+                tx.send_if_modified(|period| {
+                    std::mem::replace(period, desired_period) != desired_period
+                });
             }
 
             // Only request repaints when the window can actually be seen.
@@ -2618,17 +2515,7 @@ impl eframe::App for PumpkinApp {
             }
         }
 
-        let mut browser_file: Option<std::path::PathBuf> = None;
-        SidePanel::left("left_panel").resizable(true).default_width(240.0).show_animated(ctx, self.show_panel, |ui| {
-            // The footer panel is laid out first so it keeps its space at the bottom
-            // and the sections scroll above it, however many of them are open.
-            egui::TopBottomPanel::bottom("left_panel_footer").show_inside(ui, |ui| {
-                self.show_panel_footer(ui);
-            });
-            ScrollArea::vertical().show(ui, |ui| {
-                browser_file = self.show_left_panel(ui);
-            });
-        });
+        let browser_file = self.show_layout(ctx);
         if let Some(path) = browser_file {
             self.disconnect();
             if let Some(parent) = path.parent() {
@@ -2643,39 +2530,6 @@ impl eframe::App for PumpkinApp {
         CentralPanel::default().show(ctx, |ui| {
             self.show_viewport(ctx, ui);
         });
-    }
-}
-
-#[cfg(test)]
-mod footer_layout_tests {
-    use egui::{ScrollArea, SidePanel};
-
-    /// The side panel layout used in `update`: a bottom footer panel inside the side
-    /// panel, then a scroll area. The footer must stay on screen however tall the
-    /// sections above it are.
-    #[test]
-    fn footer_stays_visible_with_tall_content() {
-        let ctx = egui::Context::default();
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
-        let mut footer_rect = None;
-        for _ in 0..3 {
-            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
-            let _ = ctx.run(input, |ctx| {
-                SidePanel::left("left_panel").show(ctx, |ui| {
-                    egui::TopBottomPanel::bottom("left_panel_footer").show_inside(ui, |ui| {
-                        footer_rect = Some(ui.label("Uptime 0:00").rect);
-                    });
-                    ScrollArea::vertical().show(ui, |ui| {
-                        for i in 0..200 {
-                            ui.label(format!("section row {i}"));
-                        }
-                    });
-                });
-            });
-        }
-        let r = footer_rect.unwrap();
-        assert!(screen.contains_rect(r), "footer {r:?} is off screen");
-        assert!(r.bottom() > screen.bottom() - 40.0, "footer {r:?} is not at the bottom");
     }
 }
 

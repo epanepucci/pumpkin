@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, bail};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::frame::{Frame, FrameMetadata};
@@ -10,6 +10,53 @@ const BINARY_START: [u8; 4] = [0x0C, 0x1A, 0x04, 0xD5];
 /// True if `path` has a `.cbf` extension (case-insensitive).
 pub fn is_cbf_path(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("cbf"))
+}
+
+/// A directory snapshot. Positions drive playback, numbers identify detector images.
+#[derive(Debug)]
+pub struct CbfSeries {
+    pub files: Vec<(usize, PathBuf)>,
+}
+
+fn numbered_stem(path: &Path) -> Option<(&str, usize)> {
+    if !is_cbf_path(path) {
+        return None;
+    }
+    let stem = path.file_stem()?.to_str()?;
+    let prefix = stem.trim_end_matches(|c: char| c.is_ascii_digit());
+    Some((prefix, stem[prefix.len()..].parse().ok()?))
+}
+
+impl CbfSeries {
+    pub fn discover(path: &Path) -> Option<(Self, usize)> {
+        let (prefix, _) = numbered_stem(path)?;
+        let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let mut files: Vec<_> = std::fs::read_dir(dir)
+            .ok()?
+            .flatten()
+            .filter_map(|entry| {
+                let candidate = entry.path();
+                let (other, number) = numbered_stem(&candidate)?;
+                if other != prefix {
+                    return None;
+                }
+                let kind = entry.file_type().ok()?;
+                (kind.is_file() || (kind.is_symlink() && candidate.is_file())).then_some((number, candidate))
+            })
+            .collect();
+        files.sort_unstable();
+        let selected = files.iter().position(|(_, p)| p.file_name() == path.file_name())?;
+        Some((Self { files }, selected))
+    }
+
+    pub fn load(&self, index: usize) -> Result<Frame> {
+        let (number, path) = self.files.get(index).context("CBF index out of bounds")?;
+        let mut frame = load_cbf(path)?;
+        frame.metadata.nimages = Some(self.files.len() as u64);
+        frame.metadata.image_number = (*number).try_into().ok();
+        frame.metadata.name_pattern = Some(path.file_name().unwrap().to_string_lossy().into_owned());
+        Ok(frame)
+    }
 }
 
 /// Read a single-image CBF file (e.g. from a PILATUS or EIGER detector).
@@ -70,14 +117,7 @@ pub fn decode_cbf(data: &[u8]) -> Result<Frame> {
         .map(|c| c.clamp(1.0, u16::MAX as f64) as u16)
         .unwrap_or(u16::MAX);
 
-    Ok(Frame {
-        pixels,
-        pixel_mask: any_masked.then(|| Arc::from(mask)),
-        width,
-        height,
-        saturation_value,
-        metadata,
-    })
+    Ok(Frame { pixels, pixel_mask: any_masked.then(|| Arc::from(mask)), width, height, saturation_value, metadata })
 }
 
 /// Undo CBF byte-offset compression: each value is a delta from the previous one,
@@ -145,9 +185,7 @@ fn header_line<'a>(header: &'a str, key: &str) -> Option<&'a str> {
 
 /// All numbers in `s`, ignoring units and punctuation like `(244, 308)` or `172e-6 m x 172e-6 m`.
 fn numbers(s: &str) -> Vec<f64> {
-    s.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ','))
-        .filter_map(|tok| tok.parse().ok())
-        .collect()
+    s.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',')).filter_map(|tok| tok.parse().ok()).collect()
 }
 
 fn first_number(s: &str) -> Option<f64> {
@@ -173,7 +211,7 @@ fn parse_mini_cbf_header(header: &str) -> FrameMetadata {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn compress_byte_offset(values: &[i64]) -> Vec<u8> {
@@ -196,7 +234,31 @@ mod tests {
         out
     }
 
-    fn make_cbf(width: u32, height: u32, values: &[i64]) -> Vec<u8> {
+    #[test]
+    fn discovers_numbered_siblings_in_numeric_order() {
+        let dir = std::env::temp_dir().join(format!("pumpkin-cbf-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        for name in [
+            "run[2]_010.cbf",
+            "run[2]_2.CBF",
+            "run[2]_15.cbf",
+            "run[3]_1.cbf",
+            "run[2]_2.tif",
+            "run[2]_2_old.cbf",
+            "run[2]_.cbf",
+        ] {
+            std::fs::write(dir.join(name), make_cbf(1, 1, &[42])).unwrap();
+        }
+        std::fs::create_dir(dir.join("run[2]_11.cbf")).unwrap();
+        let (series, pos) = CbfSeries::discover(&dir.join("run[2]_010.cbf")).unwrap();
+        assert_eq!(pos, 1);
+        assert_eq!(series.files.iter().map(|f| f.0).collect::<Vec<_>>(), [2, 10, 15]);
+        assert_eq!(series.load(pos).unwrap().metadata.image_number, Some(10));
+        assert!(CbfSeries::discover(&dir.join("run[2]_2_old.cbf")).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    pub(crate) fn make_cbf(width: u32, height: u32, values: &[i64]) -> Vec<u8> {
         let binary = compress_byte_offset(values);
         let mut out = format!(
             "###CBF: VERSION 1.5\r\n\

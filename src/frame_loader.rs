@@ -40,11 +40,25 @@ enum Job {
     Prefetch(LoadKey),
 }
 
-/// Reads HDF5 frames on a background thread so the UI never blocks on disk or
+#[derive(Clone)]
+pub enum FileSeries {
+    Hdf5(PathBuf, usize),
+    Cbf(Arc<crate::cbf_loader::CbfSeries>),
+}
+
+impl FileSeries {
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Hdf5(_, count) => *count,
+            Self::Cbf(series) => series.files.len(),
+        }
+    }
+}
+
+/// Reads file frames on a background thread so the UI never blocks on disk or
 /// decompression, and keeps a few decoded frames for instant re-display.
 ///
-/// The worker opens its own handle on the master file (the UI keeps its own
-/// `Hdf5Series` for metadata). Dropping the loader stops the worker.
+/// The worker opens its own handle on the master file. Dropping the loader stops the worker.
 pub struct FrameLoader {
     tx: mpsc::Sender<Job>,
     rx: mpsc::Receiver<Loaded>,
@@ -52,14 +66,14 @@ pub struct FrameLoader {
 }
 
 impl FrameLoader {
-    pub fn spawn(master_path: PathBuf, ctx: egui::Context) -> Self {
+    pub fn spawn(source: FileSeries, ctx: egui::Context) -> Self {
         let (job_tx, job_rx) = mpsc::channel::<Job>();
         let (res_tx, res_rx) = mpsc::channel::<Loaded>();
 
         std::thread::Builder::new()
-            .name("hdf5-loader".into())
-            .spawn(move || worker(master_path, job_rx, res_tx, ctx))
-            .expect("spawn hdf5-loader thread");
+            .name("frame-loader".into())
+            .spawn(move || worker(source, job_rx, res_tx, ctx))
+            .expect("spawn frame-loader thread");
 
         Self { tx: job_tx, rx: res_rx, cache: VecDeque::new() }
     }
@@ -96,13 +110,13 @@ impl FrameLoader {
     }
 }
 
-fn worker(path: PathBuf, jobs: mpsc::Receiver<Job>, results: mpsc::Sender<Loaded>, ctx: egui::Context) {
-    let series = match Hdf5Series::open(&path) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("HDF5 loader: cannot open {}: {e:#}", path.display());
-            return;
-        }
+fn worker(source: FileSeries, jobs: mpsc::Receiver<Job>, results: mpsc::Sender<Loaded>, ctx: egui::Context) {
+    let read: Box<dyn Fn(LoadKey) -> anyhow::Result<Frame>> = match source {
+        FileSeries::Cbf(series) => Box::new(move |key| series.load(key.start)),
+        FileSeries::Hdf5(path, _) => match Hdf5Series::open(&path) {
+            Ok(series) => Box::new(move |key| load_group(&series, key)),
+            Err(e) => Box::new(move |_| anyhow::bail!("cannot open {}: {e:#}", path.display())),
+        },
     };
 
     while let Ok(first) = jobs.recv() {
@@ -118,7 +132,7 @@ fn worker(path: PathBuf, jobs: mpsc::Receiver<Job>, results: mpsc::Sender<Loaded
             .expect("pending is never empty");
         let (Job::Display(key) | Job::Prefetch(key)) = *job;
 
-        let result = load_group(&series, key).map(Arc::new).map_err(|e| format!("{e:#}"));
+        let result = read(key).map(Arc::new).map_err(|e| format!("{e:#}"));
         if results.send(Loaded { key, result }).is_err() {
             return; // loader dropped
         }

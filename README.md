@@ -6,10 +6,12 @@ A desktop application for viewing X-ray diffraction images from DECTRIS EIGER de
 <img src="docs/pumpkin-databrowser-dozor.png" alt="Pumpkin databrowser and dozor plots" width="400">
 <img src="docs/pumpkin-databrowser-detail.png" alt="Pumpkin databrowser detail">
 
+*Screenshots show the earlier sidebar layout. The current toolbar toggles the left Browser and right Inspector independently.*
+
 ## Features
 
 - **Live monitoring** — polls a DECTRIS DCU (Data Collection Unit) via the SIMPLON API and displays frames as they arrive
-- **File browser** — open HDF5 (NXmx master files) and TIFF images from disk; scrub through frames in a series
+- **File browser** — open HDF5 (NXmx master files) or a numbered CBF sequence from disk. The bottom timeline supports scrubbing and playback
 - **Data browser** — hierarchical beamline archive browser with configurable folder layouts; discovers proposals via OS group membership
 - **Viewport** — zoom/pan with mouse, fit-to-view, export the current frame as PNG
 - **Contrast controls** — auto (histogram percentiles of valid non-zero pixels, robust to hot pixels; also available for the visible region only) and manual min/max, gamma correction, multiple colormaps (Inferno, Standard, Grayscale, Rocket, Heat), log-scale histogram

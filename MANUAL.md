@@ -39,28 +39,26 @@ pumpkin [--dcu-url <URL>] [--poll-period-ms <MS>] [--config <PATH>]
 | `--config <PATH>` | Use this config file instead of `~/.config/pumpkin/config.toml`. |
 
 With no options, Pumpkin starts with an empty viewport (or a splash image if
-one is configured). You can then open a file or connect to a detector from the
-side panel.
+one is configured). You can then open a file or connect to a detector from the toolbar.
 
 Everything described here can be preset in the config file; see the README.
 
 ## 2. The window
 
-The window has two parts:
+The diffraction image occupies the center of the window. The toolbar gives
+quick access to files, zoom, overlays and detector status.
 
-* **The viewport** (right, large): the diffraction image, with overlays.
-* **The side panel** (left): everything else. Press **Tab** to hide or show it.
-
-The side panel is divided into accordion sections. Click a section title to
-open it (only one is open at a time):
-
-* **Current dataset**: metadata, frame controls and the contrast controls.
-* **Data browser**: appears only if a `[data_browser]` section is configured
-  (see [Opening data](#5-opening-data)).
+* **Browser** opens the archive on the left when configured.
+* **Inspector** opens metadata, profiles, contrast and optional Eiger Tools
+  on the right. Both panels can be open at once. Drag their edges to resize.
+* The **timeline** below the image appears for multi-frame datasets and
+  detector history.
+* **Tab** hides the toolbar, panels and timeline together. Press it again
+  to restore the same panel selection.
 
 Two more windows open on demand:
 
-* **Actions…** (link at the bottom of the side panel): open a file, save a
+* **Actions…** (toolbar or inspector footer): open a file, save a
   PNG, connect/disconnect, commands-file settings, overlay settings, zoom speed
   and line-profile width.
 * **Help (?)**: the keyboard shortcut list. Press **?** to toggle it.
@@ -144,15 +142,25 @@ There are four ways to load images.
 
 ### Open an HDF5 file
 
-Press **Ctrl+O** (or **Actions… → Open HDF5…**) and pick the `*_master.h5` file
+Press **Ctrl+O** (or **Open…**) and pick the `*_master.h5` file
 of a dataset. The data files must be in the same directory. Opening a file
 disconnects from the live monitor.
 
 Pumpkin remembers the folder of the last file you opened.
 
+### Open a CBF sequence
+
+Select any CBF file with **Open…**. Pumpkin starts on that image. It scans
+the same directory for the identical prefix followed by digits and a
+case-insensitive `.cbf` extension. For example, opening `run2_007.cbf` also
+finds `run2_2.cbf` and `run2_010.cbf`, skipping gaps and excluding `run3_007.cbf`.
+The timeline shows the filename number and its position in the sequence.
+**Ctrl+G** uses the filename number. Reopen a file to refresh the list.
+Files without trailing digits open individually.
+
 ### The data browser
 
-If your beamline configures a `[data_browser]`, the **Data browser** section
+If your beamline configures `[browser]` or legacy `[data_browser]`, **Browser**
 lists proposals you belong to (found from your OS group memberships). Expand a
 proposal, then its date and sample folders, and click a dataset to open it. Use
 the filter box to narrow long lists.
@@ -181,9 +189,12 @@ In **Actions… → Connection**, enter the **DCU URL** and press **Connect**
 (or start Pumpkin with `--dcu-url`, or set `auto_connect` in the config).
 Pumpkin polls the DCU and shows the newest frame as it arrives.
 
-* **Monitor browser** (in *Current dataset*): while connected you can step
-  back through frames still held in the DCU buffer with the large ◀ / ▶
-  buttons, or pick a frame from the **Go to frame** list.
+* **Pause** holds the image and stops polling. **Go live** resumes updates.
+* Use the bottom timeline, arrow buttons or image list to inspect buffered
+  frames. **History** stays on your selection until you choose **Go live**
+  or a new detector series arrives.
+* **Waiting** indicates that no current frame is available. **Monitor error**
+  indicates that polling or fetching an image failed.
 * **Zooming and panning pause live updates** for a couple of seconds
   (`monitor_pause_ms`), so the image doesn't change under you. It catches up
   once you stop.
@@ -198,31 +209,30 @@ browser.
 
 ## 7. Browsing a dataset
 
-When an HDF5 file is open, the **HDF5 frame browser** section shows:
+For a multi-frame HDF5 or CBF series, the bottom timeline shows:
 
 * the number of frames,
-* **Grouping**: sum this many consecutive frames into one displayed image
+* **Group** (HDF5 only): sum this many consecutive frames into one displayed image
   (useful for weak data). The frame index always snaps to a multiple of the
   grouping,
-* a **group slider** to scrub through the series,
+* a **slider** to scrub through the series,
 * buttons: **|◀** first, **◀** previous, **▶** next, **▶|** last.
 
 **Left / Right arrow keys** step through frames when the mouse is over the
-viewport. **Ctrl+G** opens a small box to jump to a frame number.
+viewport. **Ctrl+G** opens a small box to jump to a frame number. HDF5 indices start at zero.
 
 Frames are read in the background, so the window stays responsive. The next
 frame is read ahead of time, which makes stepping forward feel instant.
 
 ### Movie mode
 
-Press **Ctrl+P** (or the **🎞 Movie** button) to play through the series
+Press **Ctrl+P** (or the **Play** button) to play through the series
 automatically; press it again to stop. The speed is set in the **fps** box next
 to the button (0.5 to 60 frames per second, default 10).
 
 * Playback stops at the last frame. Starting from the last frame rewinds to
   the first.
-* Movie mode only works with an open HDF5 file, not while connected to the
-  live monitor.
+* Local playback is available for HDF5 and numbered CBF sequences while disconnected.
 * If frames take longer to read than the frame interval, playback runs slower
   than the chosen rate.
 
@@ -351,16 +361,16 @@ recreates them.
 
 | Key | Action |
 |---|---|
-| **Ctrl+O** | Open an HDF5 master file |
+| **Ctrl+O** | Open an HDF5 master or CBF file |
 | **Ctrl+G** | Go to a frame number |
 | **Ctrl+S** | Save the current view as PNG |
 | **Ctrl+0** | Fit image to the viewport |
 | **Ctrl+1** | Zoom to 1:1 |
-| **Ctrl+P** | Play / stop movie (HDF5 only) |
+| **Ctrl+P** | Play / stop movie (HDF5 or CBF) |
 | **Ctrl+R** | Show / hide resolution rings |
 | **Ctrl+Q** | Quit |
 | **← / →** | Previous / next frame (mouse over the image) |
-| **Tab** | Hide / show the side panel |
+| **Tab** | Hide / show controls |
 | **F11** | Fullscreen |
 | **?** | Help window |
 | **Esc** | Close the open dialog or window |
@@ -400,7 +410,7 @@ monitoring pauses; move the mouse or press a key. Check the **DCU URL** in
 *Actions… → Connection*.
 
 **Movie mode / Ctrl+P does nothing.**
-It needs an open HDF5 series and does not work while connected to the live
+It needs a multi-frame HDF5 or CBF series and does not work while connected to the live
 monitor. Disconnect first.
 
 **A "Recent monitored" entry is struck through.**
@@ -408,4 +418,4 @@ Pumpkin can't find that file from this computer. It may have been moved, or
 the storage isn't mounted here.
 
 **The Data browser section is missing.**
-It appears only when the config file has a `[data_browser]` section.
+The Browser toggle requires a `[browser]` or legacy `[data_browser]` section.
