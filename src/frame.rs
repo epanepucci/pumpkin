@@ -29,6 +29,8 @@ pub struct FrameMetadata {
     /// Incident photon wavelength in Angstroms.
     pub wavelength: Option<f64>,
 
+    pub detector_model: Option<String>,
+
     /// Pixel size in metres (x and y).
     pub pixel_size_x: Option<f64>,
     pub pixel_size_y: Option<f64>,
@@ -55,17 +57,48 @@ pub struct FrameMetadata {
     pub data_collection_date: Option<String>,
 }
 
+/// Photon energy times wavelength, in eV·Å.
+pub const HC_EV_ANGSTROM: f64 = 12398.42;
+
+impl FrameMetadata {
+    pub fn reported_energy_ev(&self) -> Option<f64> {
+        self.incident_energy.filter(|v| v.is_finite() && *v > 0.0)
+    }
+
+    pub fn energy_ev(&self) -> Option<f64> {
+        self.reported_energy_ev().or_else(|| {
+            self.wavelength.filter(|w| w.is_finite() && *w > 0.0).map(|w| HC_EV_ANGSTROM / w).filter(|v| v.is_finite())
+        })
+    }
+}
+
 impl Frame {
     /// Returns true if the pixel at `index` is masked out by detector metadata.
     pub fn is_masked_index(&self, index: usize) -> bool {
-        self.pixel_mask
-            .as_ref()
-            .and_then(|mask| mask.get(index))
-            .is_some_and(|&v| v != 0)
+        self.pixel_mask.as_ref().and_then(|mask| mask.get(index)).is_some_and(|&v| v != 0)
     }
 
     /// Returns true if the given pixel value is at saturation.
     pub fn is_saturated(&self, value: u16) -> bool {
         value >= self.saturation_value
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn energy_prefers_reported_values_and_falls_back_to_valid_wavelengths() {
+        let mut m = FrameMetadata { wavelength: Some(1.2123104852795), ..Default::default() };
+        assert!((m.energy_ev().unwrap() - 10227.1).abs() < 0.001);
+        m.incident_energy = Some(12500.);
+        assert_eq!(m.energy_ev(), Some(12500.));
+        m.incident_energy = Some(0.);
+        assert!((m.energy_ev().unwrap() - 10227.1).abs() < 0.001);
+        for w in [None, Some(0.), Some(-1.), Some(f64::NAN), Some(f64::INFINITY)] {
+            m.wavelength = w;
+            assert!(m.energy_ev().is_none());
+        }
     }
 }

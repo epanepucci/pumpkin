@@ -1,4 +1,4 @@
-use crate::frame::FrameMetadata;
+use crate::frame::{FrameMetadata, HC_EV_ANGSTROM};
 
 /// Flat-detector diffraction geometry (detector perpendicular to the beam),
 /// derived from frame metadata. Shared by the resolution rings, the PNG export
@@ -15,9 +15,6 @@ pub struct Geometry {
     pub pixel_size: f64,
 }
 
-/// hc in eV·Å, used to derive wavelength from photon energy.
-const HC_EV_ANGSTROM: f64 = 12398.42;
-
 impl Geometry {
     /// Returns `None` if any required metadata is missing or non-physical.
     /// The wavelength falls back to the incident energy (eV) when absent or zero.
@@ -25,7 +22,7 @@ impl Geometry {
         let wavelength = meta
             .wavelength
             .filter(|&w| w > 0.0)
-            .or_else(|| meta.incident_energy.filter(|&e| e > 0.0).map(|e| HC_EV_ANGSTROM / e))?;
+            .or_else(|| meta.reported_energy_ev().map(|e| HC_EV_ANGSTROM / e))?;
         let distance = meta.detector_distance.filter(|&d| d > 0.0)?;
         let pixel_size = meta.pixel_size_x.filter(|&p| p > 0.0)?;
         Some(Self {

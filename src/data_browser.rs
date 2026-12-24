@@ -5,6 +5,7 @@ use hdf5_metno as hdf5;
 
 use crate::bookmarks::Bookmarks;
 use crate::browse_pattern::glob_match;
+use crate::cbf_loader::{is_cbf_path, numbered_stem};
 use crate::config::{DataBrowserConfig, DatasetConfig, ProposalSource};
 use crate::recent_files::{self, RecentMonitored};
 
@@ -133,9 +134,14 @@ fn find_master_files(dir: &Path, depth: usize, globs: &[String], out: &mut Vec<P
     for entry in entries.filter_map(|e| e.ok()) {
         let path = entry.path();
         let Ok(ft) = entry.file_type() else { continue };
-        if ft.is_file() {
-            if path.file_name().and_then(|n| n.to_str())
-                .is_some_and(|n| globs.iter().any(|g| glob_match(g, n)))
+        if ft.is_file() || (ft.is_symlink() && is_cbf_path(&path) && path.is_file()) {
+            if path.file_name().and_then(|n| n.to_str()).is_some_and(|name| {
+                if globs.iter().any(|g| glob_match(g, name)) { return true; }
+                if !is_cbf_path(&path) || name.ends_with(".cbf") { return false; }
+                let Some((stem, _)) = name.rsplit_once('.') else { return false };
+                let normalized = format!("{stem}.cbf");
+                globs.iter().any(|g| glob_match(g, &normalized))
+            })
             {
                 out.push(path);
             }
@@ -261,25 +267,53 @@ fn bg_load_datasets(paths: Vec<PathBuf>, cfg: DatasetConfig) -> Result<DatasetLi
         let search_root = if cfg.subdir.is_empty() { leaf.clone() } else { leaf.join(&cfg.subdir) };
         find_master_files(&search_root, cfg.search_depth, &globs, &mut masters);
     }
-    masters.sort_by(|a, b| a.file_name().cmp(&b.file_name()).then_with(|| a.cmp(b)));
+    masters.sort_unstable();
+    masters.dedup();
 
-    let (tx, rx) = mpsc::channel();
-    let meta_paths = masters.clone();
-    std::thread::spawn(move || {
-        for path in meta_paths {
-            let meta = read_meta(&path);
-            if tx.send((path, meta)).is_err() {
-                break;
-            }
+    // Group only within a directory. Keep a real file for opening and bookmarking.
+    let mut groups = std::collections::HashMap::new();
+    let mut nodes = Vec::new();
+    let mut meta_paths = Vec::new();
+    for path in &masters {
+        if let Some((prefix, number)) = numbered_stem(path) {
+            let (first, count) = groups.entry((path.parent(), prefix)).or_insert(((number, path), 0u64));
+            *first = (*first).min((number, path));
+            *count += 1;
+            continue;
         }
-    });
-
-    let pending_meta = masters.len();
-    let nodes = masters.into_iter().map(|path| {
         let file = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         let name = scan_name(file, &globs).to_string();
-        DatasetNode { name, path, meta: None }
-    }).collect();
+        let meta = if is_cbf_path(path) {
+            Some(DatasetMeta::default())
+        } else {
+            meta_paths.push(path.clone());
+            None
+        };
+        nodes.push(DatasetNode { name, path: path.clone(), meta });
+    }
+    for ((_, prefix), ((_, path), count)) in groups {
+        let name = if count > 1 {
+            format!("{prefix}*.cbf")
+        } else {
+            path.file_name().unwrap().to_string_lossy().into_owned()
+        };
+        let meta = DatasetMeta { nimages: Some(count), ..Default::default() };
+        nodes.push(DatasetNode { name, path: path.clone(), meta: Some(meta) });
+    }
+    nodes.sort_by(|a, b| a.path.file_name().cmp(&b.path.file_name()).then_with(|| a.path.cmp(&b.path)));
+
+    let pending_meta = meta_paths.len();
+    let (tx, rx) = mpsc::channel();
+    if pending_meta > 0 {
+        std::thread::spawn(move || {
+            for path in meta_paths {
+                let meta = read_meta(&path);
+                if tx.send((path, meta)).is_err() {
+                    break;
+                }
+            }
+        });
+    }
 
     Ok(DatasetList {
         nodes,
@@ -449,7 +483,7 @@ impl TreeNode {
     }
 
     /// The node's row and, when open, its children.
-    fn show(&mut self, ui: &mut egui::Ui, cfg: &DataBrowserConfig, bookmarks: &mut Bookmarks) -> Option<PathBuf> {
+    fn show(&mut self, ui: &mut egui::Ui, cfg: &DataBrowserConfig, bookmarks: &mut Bookmarks, selected: Option<&Path>) -> Option<PathBuf> {
         if tree_row(ui, self.open, &self.name) {
             self.open = !self.open;
             if self.open {
@@ -460,11 +494,11 @@ impl TreeNode {
             return None;
         }
         let id = self.paths.first().cloned().unwrap_or_else(|| PathBuf::from(&self.name));
-        ui.indent(id, |ui| self.show_children(ui, cfg, bookmarks)).inner
+        ui.indent(id, |ui| self.show_children(ui, cfg, bookmarks, selected)).inner
     }
 
     /// A filter bar and the children (rows, or scans).
-    fn show_children(&mut self, ui: &mut egui::Ui, cfg: &DataBrowserConfig, bookmarks: &mut Bookmarks) -> Option<PathBuf> {
+    fn show_children(&mut self, ui: &mut egui::Ui, cfg: &DataBrowserConfig, bookmarks: &mut Bookmarks, selected: Option<&Path>) -> Option<PathBuf> {
         let label = self.child_label(cfg);
         let hint = if label.is_empty() { "Filter…".to_string() } else { format!("Filter {label}…") };
         filter_bar(ui, &mut self.child_filter, &hint);
@@ -482,7 +516,7 @@ impl TreeNode {
                     }
                     for child in children.iter_mut() {
                         if filter_matches(&child.name, &filter) {
-                            if let Some(p) = child.show(ui, cfg, bookmarks) {
+                            if let Some(p) = child.show(ui, cfg, bookmarks, selected) {
                                 action = Some(p);
                             }
                         }
@@ -499,7 +533,7 @@ impl TreeNode {
                     }
                     for ds in datasets.nodes.iter() {
                         if filter_matches(&ds.name, &filter) {
-                            if ds.show(ui, bookmarks) {
+                            if ds.show(ui, bookmarks, selected) {
                                 action = Some(ds.path.clone());
                             }
                         }
@@ -542,7 +576,13 @@ fn filter_bar(ui: &mut egui::Ui, value: &mut String, hint: &str) {
 
 fn tree_row(ui: &mut egui::Ui, open: bool, label: &str) -> bool {
     let icon = if open { "⏷" } else { "⏵" };
-    let response = ui.selectable_label(false, format!("{icon} {label}"));
+    let background = ui.painter().add(egui::Shape::Noop);
+    let row = ui.vertical(|ui| {
+        ui.set_min_width(ui.available_width());
+        ui.add(egui::Label::new(format!("{icon} {label}")).selectable(false).wrap());
+    });
+    let response = row.response.interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    highlight(ui, background, &response, false);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
     response.clicked()
 }
@@ -550,7 +590,8 @@ fn tree_row(ui: &mut egui::Ui, open: bool, label: &str) -> bool {
 /// A collapsible heading of the data browser, initially open. The fixed `id` keeps it
 /// open or closed when the count in `title` changes.
 fn section(ui: &mut egui::Ui, id: &str, title: String, contents: impl FnOnce(&mut egui::Ui)) {
-    egui::CollapsingHeader::new(title).id_salt(id).default_open(true).show(ui, contents);
+    egui::CollapsingHeader::new(title).id_salt(id).default_open(true).show(ui, contents)
+        .header_response.on_hover_cursor(egui::CursorIcon::PointingHand);
 }
 
 fn loading_row(ui: &mut egui::Ui) {
@@ -562,46 +603,80 @@ fn error_row(ui: &mut egui::Ui, e: &str) {
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, format!("Error: {e}")));
 }
 
-/// A scan entry: a star that toggles its bookmark, then `contents` beside it, wrapped
-/// to the panel width. Returns what `contents` returns.
-fn scan_row<R>(
+const LOADED_SCAN_FILL: egui::Color32 = egui::Color32::from_rgb(50, 54, 61);
+
+/// Paint behind the text after layout so wrapped names and metadata share one target.
+fn highlight(ui: &egui::Ui, background: egui::layers::ShapeIdx, response: &egui::Response, selected: bool) {
+    if selected || response.hovered() || response.has_focus() || response.is_pointer_button_down_on() {
+        let rect = response.rect.expand2(egui::vec2(1.0, 2.0));
+        let rect = rect.with_min_x(rect.left() - 4.0);
+        let fill = if selected { LOADED_SCAN_FILL } else { ui.visuals().selection.bg_fill };
+        ui.painter().set(background, egui::Shape::rect_filled(rect, 3.0, fill));
+        if !selected {
+            ui.painter().vline(rect.left(), rect.y_range(), egui::Stroke::new(2.0_f32, ui.visuals().selection.stroke.color));
+        }
+    }
+}
+
+fn scan_row(
     ui: &mut egui::Ui,
     path: &str,
     bookmarks: &mut Bookmarks,
-    contents: impl FnOnce(&mut egui::Ui) -> R,
-) -> R {
-    let total_w = ui.available_width(); // before ui.horizontal(), where it is unreliable
+    enabled: bool,
+    selected: bool,
+    contents: impl FnOnce(&mut egui::Ui),
+) -> egui::Response {
+    let total_w = ui.available_width();
     let left = ui.cursor().left();
     ui.horizontal_top(|ui| {
+        if selected {
+            let visuals = ui.visuals_mut();
+            let accent = visuals.selection.stroke.color;
+            visuals.override_text_color = Some(accent);
+            visuals.weak_text_color = Some(accent);
+        }
         let marked = bookmarks.contains(path);
         let (icon, hint) = if marked { ("★", "Remove bookmark") } else { ("☆", "Bookmark this scan") };
+        let background = ui.painter().add(egui::Shape::Noop);
         let star = ui
-            .add(egui::Label::new(egui::RichText::new(icon).small()).selectable(false).sense(egui::Sense::click()))
+            .add(egui::Label::new(egui::RichText::new(icon)).selectable(false).sense(egui::Sense::click()))
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(hint);
         star.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, marked, hint));
         if star.clicked() {
             bookmarks.toggle(path);
         }
+
         let used = ui.cursor().left() - left;
-        ui.vertical(|ui| {
-            ui.set_max_width((total_w - used).max(20.0));
-            contents(ui)
-        })
-        .inner
-    })
-    .inner
+        let row = ui.vertical(|ui| {
+            ui.set_width((total_w - used).max(20.0));
+            ui.style_mut().interaction.selectable_labels = false;
+            contents(ui);
+        });
+        let response = if enabled {
+            let scan = row.response.interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            scan.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, path));
+            scan
+        } else {
+            row.response
+        };
+        // Include the gap between the star and filename without merging their clicks.
+        let bounds = star.rect.union(response.rect);
+        let hover = ui.interact(bounds, star.id.with("scan_hover"), egui::Sense::hover());
+        highlight(ui, background, &hover.union(star).union(response.clone()), selected);
+        response
+    }).inner
 }
 
 impl DatasetNode {
-    fn show(&self, ui: &mut egui::Ui, bookmarks: &mut Bookmarks) -> bool {
-        scan_row(ui, &self.path.to_string_lossy(), bookmarks, |ui| self.show_details(ui))
+    fn show(&self, ui: &mut egui::Ui, bookmarks: &mut Bookmarks, selected: Option<&Path>) -> bool {
+        let path = self.path.to_string_lossy();
+        scan_row(ui, &path, bookmarks, true, selected == Some(self.path.as_path()), |ui| self.show_details(ui))
+            .on_hover_text(path.as_ref()).clicked()
     }
 
-    fn show_details(&self, ui: &mut egui::Ui) -> bool {
-        let response = ui.add(
-            egui::Label::new(egui::RichText::new(&self.name).monospace().small())
-                .sense(egui::Sense::click()),
-        );
+    fn show_details(&self, ui: &mut egui::Ui) {
+        ui.label(egui::RichText::new(&self.name).monospace().small());
         match &self.meta {
             Some(meta) => {
                 let mut parts = Vec::<String>::new();
@@ -617,7 +692,6 @@ impl DatasetNode {
                 ui.label(egui::RichText::new("Reading metadata…").small().weak());
             }
         }
-        response.clicked()
     }
 }
 
@@ -631,6 +705,7 @@ enum RootState {
 
 pub struct DataBrowser {
     state: RootState,
+    pub selected: Option<PathBuf>,
     cfg: DataBrowserConfig,
     /// Master files seen while monitoring the detector, newest first.
     recent: RecentMonitored,
@@ -664,6 +739,7 @@ impl DataBrowser {
             cfg,
             recent,
             bookmarks: Bookmarks::load(),
+            selected: None,
             exists_cache: Default::default(),
             no_proposals,
         }
@@ -760,22 +836,23 @@ impl DataBrowser {
     /// One entry of the bookmarked or recent list. Returns true if it was clicked open.
     fn show_scan(&mut self, ui: &mut egui::Ui, path: &str, age: Option<&str>) -> bool {
         let exists = self.exists(path);
-        scan_row(ui, path, &mut self.bookmarks, |ui| {
+        let selected = self.selected.as_deref() == Some(Path::new(path));
+        let response = scan_row(ui, path, &mut self.bookmarks, exists, selected, |ui| {
             let name = crate::text::display_name(path).unwrap_or(path);
             let mut text = egui::RichText::new(name).monospace().small();
             if !exists {
                 text = text.weak().strikethrough();
             }
-            let mut hover = path.to_string();
-            if let Some(age) = age {
-                hover += &format!("\n{age}");
-            }
-            if !exists {
-                hover += "\nFile not found";
-            }
-            let response = ui.add(egui::Label::new(text).sense(egui::Sense::click())).on_hover_text(hover);
-            exists && response.clicked()
-        })
+            ui.label(text);
+        });
+        let mut hover = path.to_string();
+        if let Some(age) = age {
+            hover += &format!("\n{age}");
+        }
+        if !exists {
+            hover += "\nFile not found";
+        }
+        response.on_hover_text(hover).clicked()
     }
 
     /// The "Bookmarked scans" list. Returns the file the user clicked, if any.
@@ -800,7 +877,8 @@ impl DataBrowser {
 
     /// The "Recent scans" list. Returns the file the user clicked, if any.
     fn show_recent(&mut self, ui: &mut egui::Ui) -> Option<PathBuf> {
-        let entries = self.recent.entries().to_vec();
+        let mut entries = self.recent.entries().to_vec();
+        entries.retain(|entry| self.exists(&entry.path));
         if entries.is_empty() {
             return None;
         }
@@ -818,6 +896,10 @@ impl DataBrowser {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui) -> Option<PathBuf> {
+        let visuals = ui.visuals_mut();
+        visuals.collapsing_header_frame = true;
+        visuals.widgets.hovered.weak_bg_fill = visuals.selection.bg_fill;
+        visuals.widgets.hovered.bg_fill = visuals.selection.bg_fill;
         let bookmark_choice = self.show_bookmarks(ui);
         let recent_choice = self.show_recent(ui);
         let mut proposal_choice = None;
@@ -847,7 +929,7 @@ impl DataBrowser {
                     ui.label(egui::RichText::new(msg).weak());
                     return None;
                 }
-                root.show_children(ui, &self.cfg, &mut self.bookmarks)
+                root.show_children(ui, &self.cfg, &mut self.bookmarks, self.selected.as_deref())
             }
         }
     }
@@ -875,7 +957,8 @@ mod tests {
             cfg: DataBrowserConfig::default(),
             recent: RecentMonitored::for_test(vec![PATH]),
             bookmarks: Bookmarks::load_from(Some(dir.join("bookmarks.json"))),
-            exists_cache: Default::default(),
+            selected: None,
+            exists_cache: [(PATH.to_owned(), (std::time::Instant::now(), true))].into(),
             no_proposals: false,
         };
         (db, dir)
@@ -915,6 +998,66 @@ mod tests {
         pass(ctx, db, vec![egui::Event::PointerMoved(pos)]);
         pass(ctx, db, vec![button(true)]);
         pass(ctx, db, vec![button(false)]);
+    }
+
+    #[test]
+    fn recent_scans_hide_missing_files_without_forgetting_them() {
+        let (mut db, _) = browser("missing");
+        let ctx = egui::Context::default();
+        let missing = "/data/missing_master.h5";
+        db.recent = RecentMonitored::for_test(vec![PATH, missing]);
+        let now = std::time::Instant::now();
+        db.exists_cache.insert(missing.into(), (now, false));
+        let render = |db: &mut DataBrowser| (0..3).map(|_| pass(&ctx, db, vec![])).last().unwrap();
+        let texts = render(&mut db);
+        assert!(texts.iter().any(|(t, _)| t == "Recent scans (1)"));
+        assert!(!texts.iter().any(|(t, _)| t.contains("missing_master")));
+        db.exists_cache.insert(PATH.into(), (now, false));
+        assert!(!render(&mut db).iter().any(|(t, _)| t.starts_with("Recent scans")));
+        assert_eq!(db.recent.entries().len(), 2);
+        db.exists_cache.insert(missing.into(), (now, true));
+        assert!(render(&mut db).iter().any(|(t, _)| t.contains("missing_master")));
+    }
+
+    #[test]
+    fn hovering_and_clicking_the_metadata_area_targets_the_scan() {
+        let ctx = egui::Context::default();
+        let mut bookmarks = Bookmarks::load_from(None);
+        let mut run = |events, selected| {
+            let mut row = None;
+            let output = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                egui::SidePanel::left("browser").default_width(240.0).show(ctx, |ui| {
+                    row = Some(scan_row(ui, PATH, &mut bookmarks, true, selected, |ui| {
+                        ui.label("scan");
+                        ui.label("nimages:42");
+                    }));
+                });
+            });
+            let fill = if selected { LOADED_SCAN_FILL } else { ctx.style().visuals.selection.bg_fill };
+            let highlight = output.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.fill == fill => Some(r.rect),
+                _ => None,
+            });
+            (row.unwrap(), output.platform_output.cursor_icon, highlight)
+        };
+        let rect = run(vec![], false).0.rect;
+        let pos = rect.right_bottom() - egui::vec2(10.0, 6.0);
+        let star = rect.left_top() + egui::vec2(-13.0, 6.0);
+        let from_star = run(vec![egui::Event::PointerMoved(star)], false).2.unwrap();
+        let (row, cursor, from_scan) = run(vec![egui::Event::PointerMoved(pos)], false);
+        assert_eq!(from_scan, Some(from_star));
+        assert!(from_star.contains(star) && from_star.contains(pos));
+        assert!(row.hovered());
+        assert_eq!(cursor, egui::CursorIcon::PointingHand);
+        let button = |pressed| egui::Event::PointerButton {
+            pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default(),
+        };
+        run(vec![button(true)], false);
+        assert!(run(vec![button(false)], false).0.clicked());
+        assert_eq!(run(vec![egui::Event::PointerGone], true).2, Some(from_star));
+        assert_eq!(run(vec![], true).2, Some(from_star));
+        assert!(run(vec![], false).2.is_none());
+        assert!(!bookmarks.contains(PATH));
     }
 
     #[test]
@@ -1101,6 +1244,7 @@ mod tests {
             cfg,
             recent: RecentMonitored::for_test(vec![]),
             bookmarks: Bookmarks::load_from(Some(t.0.join("bookmarks.json"))),
+            selected: None,
             exists_cache: Default::default(),
             no_proposals: false,
         };
@@ -1115,6 +1259,27 @@ mod tests {
         let has = |s: &str| texts.iter().any(|(t, _)| t.contains(s));
         assert!(has("My proposals") && has("folder_1") && has("Filter folders"), "{texts:?}");
         assert!(!has("Data folders"));
+    }
+
+    #[test]
+    fn cbf_sets_are_grouped_by_directory_and_prefix_with_numeric_first_frame() {
+        let t = TempTree::new("cbf-groups");
+        for file in ["a/run2_010.cbf", "a/run2_2.CBF", "a/run3_01.cbf", "a/dark.cbf",
+                     "b/run2_12.cbf", "b/run2_9.cbf"] {
+            t.touch(file);
+        }
+        let cfg = DatasetConfig { file_globs: vec!["*.cbf".into()], ..Default::default() };
+        let list = bg_load_datasets(vec![t.0.clone()], cfg).unwrap();
+        assert!(!list.is_loading());
+        let rows: Vec<_> = list.nodes.iter().map(|node| {
+            (node.name.as_str(), node.path.strip_prefix(&t.0).unwrap().to_str().unwrap(), node.meta.as_ref().unwrap().nimages)
+        }).collect();
+        assert_eq!(rows, [
+            ("dark.cbf", "a/dark.cbf", None),
+            ("run2_*.cbf", "a/run2_2.CBF", Some(2)),
+            ("run2_*.cbf", "b/run2_9.cbf", Some(2)),
+            ("run3_01.cbf", "a/run3_01.cbf", Some(1)),
+        ]);
     }
 
     #[test]

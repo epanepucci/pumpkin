@@ -98,6 +98,7 @@ pub struct PumpkinApp {
     /// Movie mode: auto-advance through the file series (never active in monitor mode).
     movie_playing: bool,
     movie_fps: f32,
+    jump_frames: usize,
     movie_last_advance: std::time::Instant,
 
     saturation_override_enabled: bool,
@@ -263,6 +264,7 @@ impl PumpkinApp {
             hdf5_grouping: 1,
             movie_playing: false,
             movie_fps: 10.0,
+            jump_frames: 10,
             movie_last_advance: std::time::Instant::now(),
             saturation_override_enabled: true,
             saturation_override_value: 32767,
@@ -417,6 +419,9 @@ impl PumpkinApp {
     }
 
     fn set_series(&mut self, source: Option<FileSeries>, index: usize) {
+        if let Some(db) = &mut self.data_browser {
+            db.selected = None;
+        }
         self.movie_playing = false;
         self.history_request = None;
         self.frame_error = None;
@@ -666,6 +671,7 @@ impl PumpkinApp {
                 egui::Grid::new("help_grid").num_columns(2).spacing([20.0, 8.0]).show(ui, |ui| {
                     ui.label("Ctrl-0"); ui.label("Fit image to view"); ui.end_row();
                     ui.label("Ctrl-1"); ui.label("Zoom to 1:1"); ui.end_row();
+                    ui.label("Page Up / Down"); ui.label("Jump back / forward by the timeline Jump value"); ui.end_row();
                     ui.label("Left / Right"); ui.label("Previous / Next frame"); ui.end_row();
                     ui.label("Ctrl+O"); ui.label("Open HDF5 or CBF image"); ui.end_row();
                     ui.label("Ctrl+G"); ui.label("Go to frame number"); ui.end_row();
@@ -994,6 +1000,56 @@ impl PumpkinApp {
             self.copy_scale,
         ));
         eprintln!("Copied image to clipboard");
+    }
+
+    fn select_monitor_image(&mut self, id: u64) {
+        self.monitor_selected_id = Some(id);
+        self.on_demand_active = true;
+        self.fetch_monitor_frame_on_demand(id);
+    }
+
+    fn handle_page_keys(&mut self, ctx: &Context) {
+        if self.mask_return_view.is_some() || self.show_goto_frame || self.dialog.is_some()
+            || self.show_help || matches!(self.file_dialog.state(), egui_file_dialog::DialogState::Open)
+            || egui::Popup::is_any_open(ctx)
+            || ctx.memory(|m| m.focused()).is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some())
+        {
+            return;
+        }
+        let monitoring = self.file_series.is_none() && self.connected;
+        let total = if monitoring {
+            self.monitor_image_ids.len()
+        } else {
+            self.file_series.as_ref().map_or(0, FileSeries::len)
+        };
+        if total < 2 { return; }
+        let direction = ctx.input_mut(|i| {
+            if i.consume_key(Modifiers::NONE, Key::PageDown) { Some(true) }
+            else if i.consume_key(Modifiers::NONE, Key::PageUp) { Some(false) }
+            else { None }
+        });
+        let Some(forward) = direction else { return };
+        let (current, group) = if monitoring {
+            (self.monitor_image_ids.iter().position(|&id| Some(id) == self.monitor_selected_id).unwrap_or(total - 1), 1)
+        } else {
+            (self.frame_index, self.hdf5_grouping)
+        };
+        // Move by whole groups in either direction, including the final partial group.
+        let steps = self.jump_frames.div_ceil(group);
+        let pos = current / group;
+        let target = if forward {
+            pos.saturating_add(steps).min((total - 1) / group)
+        } else {
+            pos.saturating_sub(steps)
+        } * group;
+        if target == current { return; }
+        if monitoring {
+            self.select_monitor_image(self.monitor_image_ids[target]);
+        } else {
+            self.frame_index = target;
+            self.movie_last_advance = std::time::Instant::now();
+            self.request_frame(target);
+        }
     }
 
     fn fetch_monitor_frame_on_demand(&mut self, image_id: u64) {
@@ -1807,6 +1863,8 @@ impl eframe::App for PumpkinApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
 
+        self.handle_page_keys(ctx);
+
         let mouse_over_viewport = ctx.input(|i| {
             i.pointer.hover_pos().map_or(false, |p| self.last_viewport_rect.contains(p))
         });
@@ -2007,9 +2065,15 @@ impl eframe::App for PumpkinApp {
                 self.last_location = Some(parent.to_path_buf());
                 self.save_last_location();
             }
-            if let Err(e) = self.load_image_file(&path) {
-                self.frame_error = Some(format!("Failed to open {}: {e:#}", path.display()));
+            match self.load_image_file(&path) {
+                Ok(()) => {
+                    if let Some(db) = &mut self.data_browser {
+                        db.selected = Some(path);
+                    }
+                }
+                Err(e) => self.frame_error = Some(format!("Failed to open {}: {e:#}", path.display())),
             }
+            ctx.request_repaint();
         }
 
         CentralPanel::default().frame(egui::Frame::new().fill(theme::CANVAS)).show(ctx, |ui| {

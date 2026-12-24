@@ -146,7 +146,7 @@ impl PumpkinApp {
         let font = egui::FontId::monospace(12.0);
         let mut info = String::new();
         if rect.width() >= 700.0 {
-            if let Some(energy) = frame.metadata.incident_energy {
+            if let Some(energy) = frame.metadata.energy_ev() {
                 info.push_str(&format!("{:.3} keV    ", energy / 1000.0));
             }
             if let Some(distance) = frame.metadata.detector_distance {
@@ -291,6 +291,7 @@ impl PumpkinApp {
                     ui.add(egui::DragValue::new(&mut grouping).range(1..=total).speed(0.1));
                 }
             }
+            jump_control(ui, &mut self.jump_frames);
             toggle = ui
                 .add_enabled(!self.connected, Button::new(if self.movie_playing { "Stop" } else { "Play" }))
                 .clicked();
@@ -328,13 +329,11 @@ impl PumpkinApp {
                 }
             });
             ui.label(format!("{} images", ids.len()));
+            jump_control(ui, &mut self.jump_frames);
         });
         scrubber(ui, &mut pos, ids.len(), 1);
         if pos != old {
-            let id = ids[pos];
-            self.monitor_selected_id = Some(id);
-            self.on_demand_active = true;
-            self.fetch_monitor_frame_on_demand(id);
+            self.select_monitor_image(ids[pos]);
         }
     }
 }
@@ -352,6 +351,12 @@ fn pixel_readout(frame: &crate::frame::Frame, x: f32, y: f32) -> Option<String> 
         text.push_str(&format!("    d {d:.2} Å"));
     }
     Some(text)
+}
+
+fn jump_control(ui: &mut Ui, frames: &mut usize) {
+    ui.label("Jump");
+    ui.add(egui::DragValue::new(frames).range(1..=usize::MAX).speed(0.25))
+        .on_hover_text("Page Up jumps back, Page Down jumps forward. Click to type a frame count or drag to adjust.");
 }
 
 fn transport(ui: &mut Ui, pos: &mut usize, count: usize) {
@@ -485,6 +490,37 @@ mod tests {
         assert!(!app.contrast.auto && !app.auto_region);
         assert!(app.contrast.vmin > 1. && app.contrast.vmin < 100.);
         assert_eq!(app.contrast.vmax, 1000.);
+    }
+
+    #[test]
+    fn page_keys_use_the_jump_control_and_stop_at_group_boundaries() {
+        use egui::Key::{PageDown, PageUp};
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        app.file_series = Some(FileSeries::Hdf5("test.h5".into(), 103));
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut jump = |app: &mut PumpkinApp, key| {
+            let events = [true, false]
+                .map(|pressed| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: Default::default(),
+                })
+                .to_vec();
+            let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| app.update(ctx, &mut frame));
+            app.frame_index
+        };
+        assert_eq!(jump(&mut app, PageDown), 10);
+        app.jump_frames = 50;
+        assert_eq!(jump(&mut app, PageDown), 60);
+        assert_eq!(jump(&mut app, PageDown), 102);
+        assert_eq!(jump(&mut app, PageUp), 52);
+        app.hdf5_grouping = 4;
+        assert_eq!(jump(&mut app, PageDown), 100);
+        assert_eq!(jump(&mut app, PageUp), 48);
+        assert_eq!(jump(&mut app, PageUp), 0);
     }
 
     #[test]

@@ -67,6 +67,20 @@ The menu bar groups commands by task.
 
 Press **F11** for fullscreen (and again to leave it).
 
+### Dataset metadata
+
+Open **Inspector → Metadata** to see Acquisition, Beam, Geometry and Detector.
+Only available fields are shown. Hover over a shortened value to read it in
+full. The two copy icons beside **Metadata** work even when collapsed.
+The overlapping sheets copy all sections as plain text. The sheets marked
+`{}` copy formatted JSON with numeric values, units in field names and
+`null` for unavailable fields. A check mark confirms the copy.
+
+Pumpkin uses the incident energy when reported. Otherwise it calculates
+energy in keV as `12.39842 / wavelength in Å`. Hover over Energy to see
+when the value was calculated. The status bar and PNG metadata use the same
+energy, with PNG values stored in eV.
+
 ## 3. Looking at an image
 
 | Action | Effect |
@@ -174,15 +188,20 @@ Files without trailing digits open individually.
 
 ### The data browser
 
+Numbered CBF files with the same prefix in one folder appear as a single
+scan, for example `run2_*.cbf`. The image count excludes gaps. Hover to see
+the starting file path. Clicking or bookmarking the row uses the lowest
+available image number. Single files keep their original names.
+
 If your beamline configures `[browser]` or legacy `[data_browser]`, **Browser**
 lists proposals you belong to (found from your OS group memberships). Expand a
 proposal, then its date and sample folders, and click a dataset to open it. Use
 the filter box to narrow long lists.
 
-At the top of the data browser is **Recent monitored**: the datasets that
+At the top of the data browser is **Recent scans**: the datasets that
 appeared while Pumpkin was connected to the detector. Newest first, up to 20
-by default, with a note of how long ago each was seen. Click one to open it. Entries whose
-file can't be found on disk are greyed out and struck through. The list is
+by default, with a note of how long ago each was seen. Click one to open it. Pumpkin hides
+missing files and excludes them from the displayed count. The list is
 remembered between sessions. The limit can be changed with
 `recent_monitored_max` in the `[data_browser]` section of the config file, or
 with **Tools → Preferences → Recent scans kept** (lowering it drops
@@ -218,7 +237,7 @@ Pumpkin polls the DCU and shows the newest frame as it arrives.
   it.
 * **Disconnect** stops monitoring. Opening a file also disconnects.
 
-Each new detector series is added to the **Recent monitored** list of the data
+Each new detector series is added to the **Recent scans** list of the data
 browser.
 
 ## 7. Browsing a dataset
@@ -234,6 +253,12 @@ For a multi-frame HDF5 or CBF series, the bottom timeline shows:
 
 **Left / Right arrow keys** step through frames when the mouse is over the
 viewport. **Ctrl+G** opens a small box to jump to a frame number. HDF5 indices start at zero.
+
+**Page Down** jumps forward and **Page Up** jumps back. Click the **Jump**
+value in the bottom timeline to type a frame count, or drag to adjust it.
+The default is 10 frames. The value applies to files and detector history
+for this session. Jumps count available frames, skip gaps and stop at the
+ends. With HDF5 grouping, the jump rounds up to a whole number of groups.
 
 Frames are read in the background, so the window stays responsive. The next
 frame is read ahead of time, which makes stepping forward feel instant.
@@ -399,7 +424,7 @@ All in `~/.config/pumpkin/`:
 | File | Content |
 |---|---|
 | `config.toml` | Your settings (you write this). |
-| `monitored_files.json` | The **Recent monitored** list. |
+| `monitored_files.json` | The **Recent scans** list. |
 | `last_location.txt` | Folder of the last file you opened. |
 | `proposals_cache.json` | Proposals found for the data browser (refreshed daily). |
 
@@ -421,6 +446,7 @@ recreates them.
 | **Ctrl+R** | Show / hide resolution rings |
 | **Ctrl+Q** | Quit |
 | **← / →** | Previous / next frame (mouse over the image) |
+| **Page Up / Page Down** | Jump backward / forward by the configured frame count |
 | **Tab** | Hide / show controls outside the mask editor |
 | **Ctrl+Z / Ctrl+Shift+Z** | Undo / redo a mask stroke |
 | **F11** | Fullscreen |
@@ -465,9 +491,10 @@ monitoring pauses; move the mouse or press a key. Check the **DCU URL** in
 It needs a multi-frame HDF5 or CBF series and does not work while connected to the live
 monitor. Disconnect first.
 
-**A "Recent monitored" entry is struck through.**
-Pumpkin can't find that file from this computer. It may have been moved, or
-the storage isn't mounted here.
+**A recent scan is missing.**
+Pumpkin hides scans whose files are unavailable. Check that the storage is
+mounted and the file is at its original path. File checks are cached for
+30 seconds. If no files are available, the whole section is hidden.
 
 **The Data browser section is missing.**
 The Browser toggle requires a `[browser]` or legacy `[data_browser]` section.

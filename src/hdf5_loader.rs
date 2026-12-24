@@ -50,6 +50,14 @@ impl Hdf5Series {
         let beam_center_y = read_scalar_f64(&master, "/entry/instrument/detector/beam_center_y").ok();
         let detector_distance = read_scalar_f64(&master, "/entry/instrument/detector/detector_distance").ok();
         let wavelength = read_scalar_f64(&master, "/entry/instrument/beam/incident_wavelength").ok();
+        let incident_energy = read_energy_ev(&master, "/entry/instrument/beam/incident_energy").or_else(|| {
+            // A detector setting is less authoritative than a measured beam wavelength.
+            if wavelength.is_some_and(|w| w.is_finite() && w > 0.0) {
+                return None;
+            }
+            read_energy_ev(&master, "/entry/instrument/detector/detectorSpecific/photon_energy")
+        });
+        let detector_model = read_string_dataset(&master, "/entry/instrument/detector/description");
         let pixel_size_x = read_scalar_f64(&master, "/entry/instrument/detector/x_pixel_size").ok();
         let pixel_size_y = read_scalar_f64(&master, "/entry/instrument/detector/y_pixel_size").ok();
         let exposure_time = read_scalar_f64(&master, "/entry/instrument/detector/count_time").ok();
@@ -76,6 +84,8 @@ impl Hdf5Series {
             beam_center_y,
             detector_distance,
             wavelength,
+            incident_energy,
+            detector_model,
             pixel_size_x,
             pixel_size_y,
             exposure_time,
@@ -344,6 +354,27 @@ fn read_scalar_i64(ds: &hdf5::Dataset) -> Option<i64> {
     None
 }
 
+fn read_energy_ev(file: &hdf5::File, path: &str) -> Option<f64> {
+    let ds = file.dataset(path).ok()?;
+    let energy = ds.read_scalar::<f64>().ok()?;
+    let scale = if let Ok(attr) = ds.attr("units") {
+        let unit = attr
+            .read_scalar::<hdf5::types::VarLenUnicode>()
+            .map(|s| s.to_string())
+            .or_else(|_| attr.read_scalar::<hdf5::types::FixedAscii<32>>().map(|s| s.to_string()))
+            .ok()?;
+        match unit.trim().to_ascii_lowercase().as_str() {
+            "ev" => 1.0,
+            "kev" => 1000.0,
+            _ => return None,
+        }
+    } else {
+        1.0
+    };
+    let ev = energy * scale;
+    (ev.is_finite() && ev > 0.0).then_some(ev)
+}
+
 /// Read a scalar string dataset, trying variable-length and fixed-length encodings.
 fn read_string_dataset(file: &hdf5::File, path: &str) -> Option<String> {
     let ds = file.dataset(path).ok()?;
@@ -381,6 +412,8 @@ mod tests {
             let master = hdf5::File::create(&master_path).unwrap();
             let detector = master.create_group("/entry/instrument/detector/detectorSpecific").unwrap();
             detector.new_dataset::<u64>().create("nimages").unwrap().write_scalar(&6).unwrap();
+            let beam = master.create_group("/entry/instrument/beam").unwrap();
+            beam.new_dataset::<f64>().create("incident_wavelength").unwrap().write_scalar(&1.2123104852795).unwrap();
             let group = master.create_group("/entry/data").unwrap();
             for (number, len) in [(1, 2), (2, 3), (10, 1)] {
                 let filename = format!("run_data_8_data_{number:07}.h5");
@@ -397,7 +430,9 @@ mod tests {
         let (path, series, index) = Hdf5Series::open_selection(&selected).unwrap();
         assert_eq!(path, master_path);
         assert_eq!(index, 5);
-        assert_eq!(series.load_frame(index).unwrap().pixels[0], 10);
+        let frame = series.load_frame(index).unwrap();
+        assert_eq!(frame.pixels[0], 10);
+        assert_eq!(format!("{:.3}", frame.metadata.energy_ev().unwrap() / 1000.0), "10.227");
         assert_eq!(series.load_frame(index - 1).unwrap().pixels[0], 2);
         drop(series);
         let (_, series, index) = Hdf5Series::open_selection(&master_path).unwrap();

@@ -87,7 +87,7 @@ impl PumpkinApp {
             ui.checkbox(&mut self.overlays.projections_log, "Logarithmic scale");
             ui.checkbox(&mut self.overlays.projections_mean, "Show mean instead of sum");
         });
-        ui.collapsing("Metadata", |ui| self.metadata(ui));
+        self.metadata_section(ui);
     }
 
     pub(super) fn adjust_contrast(&mut self, visible: bool) {
@@ -151,46 +151,226 @@ impl PumpkinApp {
         );
     }
 
-    fn metadata(&self, ui: &mut Ui) {
-        if let Some(ref frame) = self.frame {
-            let meta = &frame.metadata;
-            egui::Grid::new("meta_grid").num_columns(2).show(ui, |ui| {
-                macro_rules! row {
-                    ($label:expr, $val:expr) => {
-                        ui.label($label);
-                        ui.add(egui::Label::new(egui::RichText::new($val).monospace()).truncate());
-                        ui.end_row();
-                    };
-                }
-                row!("Size", format!("{}×{}", frame.width, frame.height));
-                row!("Beam X", meta.beam_center_x.map_or("-".into(), |v| format!("{v:.1} px")));
-                row!("Beam Y", meta.beam_center_y.map_or("-".into(), |v| format!("{v:.1} px")));
-                row!("Distance", meta.detector_distance.map_or("-".into(), |v| format!("{:.1} mm", v * 1000.0)));
-                row!("Wavelength", meta.wavelength.map_or("-".into(), |v| format!("{v:.4} Å")));
-                row!("Energy", meta.incident_energy.map_or("-".into(), |v| format!("{:.3} keV", v / 1000.0)));
-                row!("Exposure", meta.exposure_time.map_or("-".into(), |v| format!("{v:.4} s")));
-                if let Some(n) = meta.nimages {
-                    row!("# images", n.to_string());
-                }
-                if let Some(n) = meta.ntrigger {
-                    row!("# triggers", n.to_string());
-                }
-                if let Some(n) = meta.image_number {
-                    row!("Image #", n.to_string());
-                }
-                if let Some(ref p) = meta.name_pattern {
-                    if let Some(name) = crate::text::display_name(p) {
-                        row!("Name", name.to_string());
+    fn metadata_section(&self, ui: &mut Ui) {
+        let id = ui.make_persistent_id("Metadata");
+        let mut toggle = false;
+        let mut header = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
+            .show_header(ui, |ui| {
+                toggle = ui.add(egui::Button::new("Metadata").frame(false)).clicked();
+                ui.add_enabled_ui(self.frame.is_some(), |ui| {
+                    let plain = copy_icon(ui, false).clicked();
+                    let json = copy_icon(ui, true).clicked();
+                    if let Some(frame) = &self.frame {
+                        if plain {
+                            ui.ctx().copy_text(metadata_text(frame));
+                        }
+                        if json {
+                            ui.ctx().copy_text(metadata_json(frame));
+                        }
                     }
-                }
-                if let Some(ref d) = meta.data_collection_date {
-                    row!("Collect date", d.clone());
-                }
+                });
             });
-        } else {
+        if toggle {
+            header.toggle();
+        }
+        header.body(|ui| self.metadata(ui));
+    }
+
+    fn metadata(&self, ui: &mut Ui) {
+        let Some(frame) = &self.frame else {
             ui.label("No image loaded.");
+            return;
+        };
+        let meta = &frame.metadata;
+        let groups = metadata_groups(frame);
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for (title, rows) in groups {
+            ui.add_space(4.0);
+            ui.strong(title);
+            ui.separator();
+            egui::Grid::new(("metadata", title))
+                .num_columns(2)
+                .min_col_width(76.)
+                .min_row_height(17.)
+                .spacing([8., 2.])
+                .show(ui, |ui| {
+                    for (label, value) in rows {
+                        ui.weak(label);
+                        let response = ui.add(egui::Label::new(egui::RichText::new(&value).monospace()).truncate());
+                        if label == "Energy" && meta.reported_energy_ev().is_none() {
+                            response.on_hover_text("Calculated from the incident wavelength");
+                        } else {
+                            response.on_hover_text(value);
+                        }
+                        ui.end_row();
+                    }
+                });
         }
     }
+}
+
+fn copy_icon(ui: &mut Ui, json: bool) -> egui::Response {
+    let hint = if json { "Copy metadata as JSON" } else { "Copy metadata as plain text" };
+    let size = egui::vec2(if json { 42. } else { 24. }, 22.);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), hint));
+    let style = ui.style().interact(&response);
+    let painter = ui.painter();
+    let color = style.fg_stroke.color;
+    if response.hovered() || response.has_focus() {
+        painter.rect(rect, 4., style.weak_bg_fill, style.bg_stroke, egui::StrokeKind::Inside);
+    }
+    let origin = rect.left_center() + egui::vec2(5., -7.);
+    let stroke = egui::Stroke::new(1.3_f32, color);
+    let feedback = response.id.with("copied");
+    let now = ui.input(|i| i.time);
+    if response.clicked() {
+        ui.data_mut(|d| d.insert_temp(feedback, now + 1.2));
+    }
+    let until = ui.data(|d| d.get_temp::<f64>(feedback)).unwrap_or(0.);
+    if until > now {
+        painter.add(egui::Shape::line(
+            vec![origin + egui::vec2(1., 7.), origin + egui::vec2(5., 11.), origin + egui::vec2(14., 2.)],
+            egui::Stroke::new(2.0_f32, super::theme::ACCENT),
+        ));
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(until - now));
+    } else {
+        // Draw overlapping sheets without relying on a copy glyph in the system font.
+        painter.add(egui::Shape::line(
+            vec![
+                origin + egui::vec2(2., 10.),
+                origin + egui::vec2(0., 10.),
+                origin,
+                origin + egui::vec2(9., 0.),
+                origin + egui::vec2(9., 2.),
+            ],
+            stroke,
+        ));
+        painter.rect_stroke(
+            egui::Rect::from_min_size(origin + egui::vec2(4., 4.), egui::vec2(10., 11.)),
+            2.,
+            stroke,
+            egui::StrokeKind::Inside,
+        );
+    }
+    if json {
+        painter.text(
+            rect.right_center() - egui::vec2(4., 0.),
+            egui::Align2::RIGHT_CENTER,
+            "{}",
+            egui::FontId::monospace(13.),
+            color,
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint)
+}
+
+fn metadata_text(frame: &crate::frame::Frame) -> String {
+    let mut text = String::new();
+    for (title, rows) in metadata_groups(frame) {
+        text.push_str(&format!("{title}\n"));
+        for (label, value) in rows {
+            text.push_str(&format!("{label}\t{value}\n"));
+        }
+        text.push('\n');
+    }
+    text
+}
+
+fn metadata_json(frame: &crate::frame::Frame) -> String {
+    let m = &frame.metadata;
+    let value = serde_json::json!({
+        "acquisition": {
+            "name": m.name_pattern.as_deref().and_then(crate::text::display_name),
+            "collected": m.data_collection_date,
+            "series_id": m.series_id,
+            "image_number": m.image_number,
+            "exposure_ms": m.exposure_time.map(|v| v * 1000.),
+            "images": m.nimages,
+            "triggers": m.ntrigger,
+        },
+        "beam": {
+            "energy_kev": m.energy_ev().map(|v| v / 1000.),
+            "wavelength_angstrom": m.wavelength.filter(|w| w.is_finite() && *w > 0.),
+        },
+        "geometry": {
+            "distance_mm": m.detector_distance.map(|v| v * 1000.),
+            "beam_center_x_px": m.beam_center_x,
+            "beam_center_y_px": m.beam_center_y,
+        },
+        "detector": {
+            "model": m.detector_model,
+            "width_px": frame.width,
+            "height_px": frame.height,
+            "pixel_size_x_um": m.pixel_size_x.map(|v| v * 1e6),
+            "pixel_size_y_um": m.pixel_size_y.map(|v| v * 1e6),
+        }
+    });
+    format!("{value:#}")
+}
+
+type MetadataGroup = (&'static str, Vec<(&'static str, String)>);
+
+fn metadata_groups(frame: &crate::frame::Frame) -> Vec<MetadataGroup> {
+    let m = &frame.metadata;
+    let mut acquisition = Vec::new();
+    if let Some(name) = m.name_pattern.as_deref().and_then(crate::text::display_name) {
+        acquisition.push(("Name", name.to_owned()));
+    }
+    if let Some(date) = &m.data_collection_date {
+        acquisition.push(("Collected", date.clone()));
+    }
+    if let Some(id) = m.series_id {
+        acquisition.push(("Series", id.to_string()));
+    }
+    if let Some(n) = m.image_number {
+        acquisition.push(("Image", n.to_string()));
+    }
+    if let Some(t) = m.exposure_time {
+        acquisition.push(("Exposure", format!("{:.3} ms", t * 1000.)));
+    }
+    if let Some(n) = m.nimages {
+        acquisition.push(("Images", n.to_string()));
+    }
+    if let Some(n) = m.ntrigger {
+        acquisition.push(("Triggers", n.to_string()));
+    }
+
+    let mut beam = Vec::new();
+    if let Some(e) = m.energy_ev() {
+        beam.push(("Energy", format!("{:.3} keV", e / 1000.)));
+    }
+    if let Some(w) = m.wavelength.filter(|v| v.is_finite() && *v > 0.) {
+        beam.push(("Wavelength", format!("{w:.6} Å")));
+    }
+
+    let mut geometry = Vec::new();
+    if let Some(d) = m.detector_distance {
+        geometry.push(("Distance", format!("{:.2} mm", d * 1000.)));
+    }
+    if let Some(x) = m.beam_center_x {
+        geometry.push(("Beam X", format!("{x:.2} px")));
+    }
+    if let Some(y) = m.beam_center_y {
+        geometry.push(("Beam Y", format!("{y:.2} px")));
+    }
+
+    let mut detector = Vec::new();
+    if let Some(model) = &m.detector_model {
+        detector.push(("Model", model.clone()));
+    }
+    detector.push(("Size", format!("{}×{} px", frame.width, frame.height)));
+    if let Some(x) = m.pixel_size_x {
+        detector.push(("Pixel X", format!("{:.2} µm", x * 1e6)));
+    }
+    if let Some(y) = m.pixel_size_y {
+        detector.push(("Pixel Y", format!("{:.2} µm", y * 1e6)));
+    }
+
+    [("Acquisition", acquisition), ("Beam", beam), ("Geometry", geometry), ("Detector", detector)]
+        .into_iter()
+        .filter(|(_, rows)| !rows.is_empty())
+        .collect()
 }
 
 fn overlay_group(
@@ -223,4 +403,22 @@ fn overlay_group(
     });
     let rect = group.response.rect;
     ui.painter().vline(rect.left() + 1.5, rect.y_range(), egui::Stroke::new(3.0_f32, color.to_opaque()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn copy_formats_keep_text_readable_and_json_numeric() {
+        let mut frame = crate::cbf_loader::decode_cbf(&crate::cbf_loader::tests::make_cbf(2, 1, &[1, 2])).unwrap();
+        frame.metadata.wavelength = Some(1.);
+        frame.metadata.name_pattern = Some("sample 1.cbf".into());
+        frame.metadata.series_id = None;
+        let json: serde_json::Value = serde_json::from_str(&metadata_json(&frame)).unwrap();
+        assert_eq!(json["acquisition"]["name"], "sample 1.cbf");
+        assert!(json["acquisition"]["series_id"].is_null());
+        assert_eq!(json["detector"]["width_px"], 2);
+        assert_eq!(json["beam"]["energy_kev"], 12.39842);
+        assert!(metadata_text(&frame).contains("Energy\t12.398 keV"));
+    }
 }

@@ -181,7 +181,7 @@ pub fn export_png(
     chunk!("BeamCenterY",      meta.beam_center_y.map(|v| (v - src.y0 as f64) * sy), "{:.4} px");
     chunk!("DetectorDistance", meta.detector_distance,  "{:.6} m");
     chunk!("Wavelength",       meta.wavelength,         "{:.6} Å");
-    chunk!("IncidentEnergy",   meta.incident_energy,    "{:.3} eV");
+    chunk!("IncidentEnergy",   meta.energy_ev(),        "{:.3} eV");
     chunk!("PixelSizeX",       meta.pixel_size_x.map(|v| v / sx), "{:.3e} m");
     chunk!("PixelSizeY",       meta.pixel_size_y.map(|v| v / sy), "{:.3e} m");
     chunk!("ExposureTime",     meta.exposure_time,      "{:.6} s");

@@ -18,7 +18,7 @@ pub struct CbfSeries {
     pub files: Vec<(usize, PathBuf)>,
 }
 
-fn numbered_stem(path: &Path) -> Option<(&str, usize)> {
+pub(crate) fn numbered_stem(path: &Path) -> Option<(&str, usize)> {
     if !is_cbf_path(path) {
         return None;
     }
@@ -205,7 +205,7 @@ fn parse_mini_cbf_header(header: &str) -> FrameMetadata {
     m.exposure_time = header_line(header, "Exposure_time").and_then(first_number);
     m.wavelength = header_line(header, "Wavelength").and_then(first_number);
     m.detector_distance = header_line(header, "Detector_distance").and_then(first_number);
-    m.incident_energy = m.wavelength.filter(|&w| w > 0.0).map(|w| 12398.42 / w);
+    m.detector_model = header_line(header, "Detector").map(str::to_owned);
     m.nimages = Some(1);
     m
 }
