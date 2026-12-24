@@ -26,7 +26,7 @@ enum Brush {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Confirm {
-    Upload,
+    Upload { added: usize, removed: usize, reclassified: usize },
     Discard,
 }
 
@@ -48,6 +48,7 @@ struct Session {
     unsaved: bool,
     /// One entry per stroke: (pixel index, value before the stroke).
     undo: Vec<Vec<(usize, u32)>>,
+    redo: Vec<Vec<(usize, u32)>>,
     stroke: Vec<(usize, u32)>,
     texture: Option<TextureHandle>,
     /// Region (x0, y0, x1, y1) of the texture that is out of date.
@@ -75,6 +76,7 @@ impl Session {
             added: 0,
             unsaved: false,
             undo: Vec::new(),
+            redo: Vec::new(),
             stroke: Vec::new(),
             texture: None,
             dirty: None,
@@ -125,17 +127,51 @@ impl Session {
 
     fn end_stroke(&mut self) {
         if !self.stroke.is_empty() {
+            self.redo.clear();
             self.undo.push(std::mem::take(&mut self.stroke));
             self.update_unsaved();
         }
     }
 
-    fn undo(&mut self) {
-        self.end_stroke();
-        for (index, old) in self.undo.pop().unwrap_or_default().into_iter().rev() {
-            self.set_pixel(index, old);
+    /// Reverse a stroke in place, keeping the displaced values for the inverse action.
+    fn reverse(&mut self, stroke: &mut [(usize, u32)]) {
+        stroke.reverse();
+        for (index, value) in stroke {
+            let displaced = self.edited.values[*index];
+            self.set_pixel(*index, *value);
+            *value = displaced;
         }
         self.update_unsaved();
+    }
+
+    fn undo(&mut self) {
+        self.end_stroke();
+        if let Some(mut stroke) = self.undo.pop() {
+            self.reverse(&mut stroke);
+            self.redo.push(stroke);
+        }
+    }
+
+    fn redo(&mut self) {
+        self.end_stroke();
+        if let Some(mut stroke) = self.redo.pop() {
+            self.reverse(&mut stroke);
+            self.undo.push(stroke);
+        }
+    }
+
+    // Compute once per confirmation, relative to the last successful readback.
+    fn upload_summary(&self) -> Confirm {
+        let (mut added, mut removed, mut reclassified) = (0, 0, 0);
+        for (&old, &new) in self.on_detector.iter().zip(&self.edited.values) {
+            match (old, new) {
+                (a, b) if a == b => {}
+                (0, _) => added += 1,
+                (_, 0) => removed += 1,
+                _ => reclassified += 1,
+            }
+        }
+        Confirm::Upload { added, removed, reclassified }
     }
 
     fn update_unsaved(&mut self) {
@@ -253,10 +289,8 @@ impl MaskEditor {
     }
 
     fn start_download(&mut self, ctx: &Context, dcu_url: &str) {
-        let cfg = MonitorConfig {
-            dcu_url: dcu_url.trim_end_matches('/').to_string(),
-            api_version: "1.8.0".to_string(),
-        };
+        let cfg =
+            MonitorConfig { dcu_url: dcu_url.trim_end_matches('/').to_string(), api_version: "1.8.0".to_string() };
         self.busy = Some("Downloading mask…");
         self.status = None;
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
@@ -289,14 +323,42 @@ impl MaskEditor {
         });
     }
 
-    /// Side-panel controls.
+    pub fn unsaved(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.unsaved || !s.stroke.is_empty())
+    }
+
+    pub fn source(&self) -> Option<&str> {
+        self.session.as_ref().map(|s| s.cfg.dcu_url.as_str())
+    }
+
+    pub fn toolbar(&mut self, ui: &mut Ui) {
+        let Some(s) = &mut self.session else { return };
+        let idle = self.busy.is_none() && self.confirm.is_none();
+        ui.add_enabled_ui(idle, |ui| {
+            ui.selectable_value(&mut self.brush, Brush::Pan, "Pan");
+            ui.selectable_value(&mut self.brush, Brush::Paint, "Paint");
+            ui.selectable_value(&mut self.brush, Brush::Erase, "Erase");
+            ui.separator();
+            if ui.add_enabled(!s.undo.is_empty(), egui::Button::new("Undo")).on_hover_text("Ctrl+Z").clicked() {
+                s.undo();
+            }
+            if ui.add_enabled(!s.redo.is_empty(), egui::Button::new("Redo")).on_hover_text("Ctrl+Shift+Z").clicked() {
+                s.redo();
+            }
+        });
+        ui.label(match self.brush {
+            Brush::Pan => "Left-drag to pan",
+            Brush::Paint => "Left-drag to paint · Middle-drag to pan",
+            Brush::Erase => "Left-drag to erase additions · Middle-drag to pan",
+        });
+    }
+
     pub fn show(&mut self, ui: &mut Ui, dcu_url: &str) {
-        ui.add_space(4.0);
-        ui.heading("Pixel mask");
+        ui.heading("Detector mask");
         let idle = self.busy.is_none() && self.confirm.is_none();
 
         if ui
-            .add_enabled(idle, egui::Button::new("Download from detector"))
+            .add_enabled(idle && !dcu_url.trim().is_empty(), egui::Button::new("Download from detector"))
             .on_hover_text(format!("Read the pixel mask from {dcu_url}"))
             .clicked()
         {
@@ -308,16 +370,15 @@ impl MaskEditor {
         }
 
         if let Some(s) = &mut self.session {
-            ui.label(format!("Source: {}", s.cfg.dcu_url));
+            if s.cfg.dcu_url != dcu_url.trim_end_matches('/') {
+                ui.colored_label(
+                    Color32::YELLOW,
+                    format!("Download source changed to {dcu_url}. Uploads still target {}.", s.cfg.dcu_url),
+                );
+            }
+            ui.separator();
+            ui.heading("Brush");
             ui.add_enabled_ui(idle, |ui| {
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut self.brush, Brush::Pan, "Pan")
-                        .on_hover_text("Left-drag moves the image");
-                    ui.selectable_value(&mut self.brush, Brush::Paint, "Paint")
-                        .on_hover_text("Left-drag adds pixels to the mask; middle-drag moves the image");
-                    ui.selectable_value(&mut self.brush, Brush::Erase, "Erase")
-                        .on_hover_text("Left-drag removes pixels you added; middle-drag moves the image");
-                });
                 ui.add(egui::Slider::new(&mut self.brush_size, 1..=MAX_BRUSH).logarithmic(true).text("Brush (px)"));
                 egui::ComboBox::from_label("Mark as")
                     .selected_text(CLASSES[self.class].1)
@@ -333,22 +394,23 @@ impl MaskEditor {
                 .on_hover_text("Only possible when the image has the same size as the mask");
 
             let [r, g, b, _] = EXISTING_COLOR;
-            ui.colored_label(Color32::from_rgb(r, g, b), "■ Masked on detector");
+            ui.colored_label(Color32::from_rgb(r, g, b), "■ Original detector mask");
             let [r, g, b, _] = ADDED_COLOR;
             ui.colored_label(Color32::from_rgb(r, g, b), format!("■ Added: {} pixels", s.added));
 
-            ui.horizontal(|ui| {
-                if ui.add_enabled(idle && !s.undo.is_empty(), egui::Button::new("Undo")).on_hover_text("Ctrl+Z").clicked() {
-                    s.undo();
-                }
-                if ui
-                    .add_enabled(idle && s.unsaved, egui::Button::new("Upload to detector…"))
-                    .on_hover_text("Write the edited mask back to the detector it came from")
-                    .clicked()
-                {
-                    self.confirm = Some(Confirm::Upload);
-                }
-            });
+            ui.separator();
+            if ui
+                .add_enabled(idle && s.unsaved, egui::Button::new("Upload to detector…"))
+                .on_hover_text("Review changes before writing to the source detector")
+                .clicked()
+            {
+                self.confirm = Some(s.upload_summary());
+            }
+            if s.unsaved {
+                ui.label("Edits stay in memory when you exit the editor. Quitting Pumpkin discards them.");
+            }
+        } else {
+            ui.label("Download the detector mask to start. Existing masked pixels are protected.");
         }
 
         if let Some(what) = self.busy {
@@ -373,17 +435,17 @@ impl MaskEditor {
         let Some(confirm) = self.confirm else { return };
         let Some(s) = &self.session else { return };
         let (text, action) = match confirm {
-            Confirm::Upload => (
+            Confirm::Upload { added, removed, reclassified } => (
                 format!(
-                    "Replace the pixel mask on {}?\n\n{} pixels added to the mask that was downloaded.\n\
-                     The new mask is kept by the detector and affects all data collected from now on.",
-                    s.cfg.dcu_url, s.added
+                    "Replace the pixel mask on {}?\n\nPixels added: {added}\nPixels removed: {removed}\nPixels reclassified: {reclassified}\n\nThe detector keeps the new mask for future collections.",
+                    s.cfg.dcu_url
                 ),
                 "Upload",
             ),
-            Confirm::Discard => {
-                ("Downloading again discards your edits that have not been uploaded.".to_string(), "Discard and download")
-            }
+            Confirm::Discard => (
+                "Downloading again discards your edits that have not been uploaded.".to_string(),
+                "Discard and download",
+            ),
         };
         let modal = egui::Modal::new(egui::Id::new("mask_confirm")).show(ctx, |ui| {
             ui.set_max_width(380.0);
@@ -395,7 +457,7 @@ impl MaskEditor {
         if accepted {
             self.confirm = None;
             match confirm {
-                Confirm::Upload => self.start_upload(ctx),
+                Confirm::Upload { .. } => self.start_upload(ctx),
                 Confirm::Discard => self.start_download(ctx, dcu_url),
             }
         } else if cancelled || modal.should_close() {
@@ -454,6 +516,16 @@ impl MaskEditor {
             if let Some(s) = &mut self.session {
                 s.undo();
             }
+        }
+    }
+
+    pub fn redo(&mut self) {
+        if self.busy.is_none()
+            && self.confirm.is_none()
+            && !self.is_stroking()
+            && let Some(s) = &mut self.session
+        {
+            s.redo();
         }
     }
 
@@ -519,6 +591,31 @@ mod tests {
         s.undo();
         assert_eq!(s.edited, s.original);
         assert_eq!((s.added, s.unsaved), (0, false));
+    }
+
+    #[test]
+    fn redo_restores_strokes_and_new_edits_clear_redo() {
+        let mut e = editor(vec![0, 1, 0], 3, 1);
+        let a = Pos2::new(0.5, 0.5);
+        let b = Pos2::new(2.5, 0.5);
+        let s = e.session.as_mut().unwrap();
+        s.stamp_line(a, b, 1, 16);
+        s.end_stroke();
+        s.on_detector.clone_from(&s.edited.values);
+        s.stamp_line(a, b, 1, 0);
+        s.end_stroke();
+        e.undo();
+        assert!(!e.unsaved());
+        e.redo();
+        assert!(e.unsaved());
+        assert_eq!(e.session.as_ref().unwrap().edited.values, [0, 1, 0]);
+        e.undo();
+        let s = e.session.as_mut().unwrap();
+        s.stamp_line(a, a, 1, 0);
+        s.end_stroke();
+        assert!(s.redo.is_empty());
+        assert!(matches!(s.upload_summary(), Confirm::Upload { added: 0, removed: 1, reclassified: 0 }));
+        assert_eq!(s.edited.values, [0, 1, 16]);
     }
 
     #[test]

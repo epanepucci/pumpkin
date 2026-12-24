@@ -10,12 +10,16 @@ use crate::frame::{Frame, FrameMetadata};
 use crate::frame_loader::{FileSeries, FrameLoader, LoadKey};
 use crate::hdf5_loader::Hdf5Series;
 use crate::line_profile::{self, LineProfilePeak};
-use crate::image_render::{Colormap, ImageTexture, ToneMapParams};
+use crate::image_render::{ImageTexture, ToneMapParams};
 use crate::monitor::{MonitorBatch, MonitorConfig, MonitorStatus, start_monitor_task};
 use crate::monitor_prefetch::MonitorPrefetcher;
 use crate::viewport::{self, OverlaySettings, ViewState};
 
+mod histogram;
+mod inspector;
 mod layout;
+mod menus;
+mod theme;
 
 pub struct PumpkinApp {
     frame: Option<Arc<Frame>>,
@@ -101,8 +105,7 @@ pub struct PumpkinApp {
     /// Original saturation_value from the file/detector, before any override.
     file_saturation_value: Option<u16>,
 
-    /// Cached histogram counts. Invalidated when frame, saturation, or bin count changes.
-    histogram_cache: Option<(usize, u16, usize, Vec<u32>)>, // (frame_ptr, saturation, n_bins, counts)
+    histogram: histogram::Histogram,
     /// Intensity profiles of the visible region, with what they were computed from.
     projections_cache: Option<(ProjectionsKey, crate::projections::Projections)>,
 
@@ -114,13 +117,14 @@ pub struct PumpkinApp {
     auto_region: bool,
     lock_zoom: bool,
     zoom_speed: f32,
-    editing_mask: bool,
+    mask_return_view: Option<ViewState>,
     show_browser: bool,
     show_inspector: bool,
     monitor_hold: bool,
     show_help: bool,
     show_panel: bool,
-    show_actions: bool,
+    dialog: Option<menus::Dialog>,
+    show_tooltip: bool,
     /// Output size of "Save PNG" as a percentage of the frame size.
     save_scale: u32,
     /// Output size of "Copy image" as a percentage of the frame size.
@@ -217,6 +221,7 @@ impl PumpkinApp {
         tools_password_hash: Option<String>,
         eiger_tools_enabled: bool,
     ) -> Self {
+        theme::apply(&cc.egui_ctx);
         let mut app = Self {
             frame: None,
             frame_rx: None,
@@ -262,7 +267,7 @@ impl PumpkinApp {
             saturation_override_enabled: true,
             saturation_override_value: 32767,
             file_saturation_value: None,
-            histogram_cache: None,
+            histogram: Default::default(),
             projections_cache: None,
             show_goto_frame: false,
             goto_frame_input: "0".to_string(),
@@ -270,13 +275,14 @@ impl PumpkinApp {
             auto_region: false,
             lock_zoom: true,
             zoom_speed: 0.006,
-            editing_mask: false,
+            mask_return_view: None,
             show_browser: false,
             show_inspector: true,
             monitor_hold: false,
             show_help: false,
             show_panel: true,
-            show_actions: false,
+            dialog: None,
+            show_tooltip: true,
             save_scale: 100,
             copy_scale: 50,
             visible_only: false,
@@ -286,10 +292,10 @@ impl PumpkinApp {
             splash_loaded: false,
             last_location: Self::load_last_location(),
             file_dialog: FileDialog::new()
-                .add_file_filter_extensions("HDF5 master or CBF", vec!["h5", "cbf"])
-                .add_file_filter_extensions("HDF5 master", vec!["h5"])
+                .add_file_filter_extensions("HDF5 or CBF", vec!["h5", "cbf"])
+                .add_file_filter_extensions("HDF5 master or data", vec!["h5"])
                 .add_file_filter_extensions("CBF image", vec!["cbf"])
-                .default_file_filter("HDF5 master or CBF"),
+                .default_file_filter("HDF5 or CBF"),
             data_browser: data_browser_cfg.map(crate::data_browser::DataBrowser::new),
             eiger_tools_enabled,
             tools_lock: crate::tools_lock::ToolsLock::new(tools_password_hash),
@@ -394,20 +400,20 @@ impl PumpkinApp {
         Ok(egui::ColorImage::new([width, height], pixels))
     }
 
-    pub fn load_hdf5_master(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
-        let series = Hdf5Series::open(path)?;
-        let first = series.load_frame(0)?;
-        self.set_series(Some(FileSeries::Hdf5(path.to_owned(), series.total_frames)), 0);
+    fn load_hdf5_selection(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
+        let (master, series, index) = Hdf5Series::open_selection(path)?;
+        let first = series.load_frame(index)?;
+        self.set_series(Some(FileSeries::Hdf5(master.clone(), series.total_frames)), index);
         self.on_new_frame(Arc::new(first));
-        self.dozor_data = crate::dozor::find_dozor_json(path)
+        self.dozor_data = crate::dozor::find_dozor_json(&master)
             .and_then(|p| crate::dozor::load_dozor(&p));
         self.dozor_collapsed = false;
         Ok(())
     }
 
-    /// Open `path` as a CBF image, or otherwise as an HDF5 master.
+    /// Open `path` as a CBF image, HDF5 master or linked data file.
     pub fn load_image_file(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
-        if crate::cbf_loader::is_cbf_path(path) { self.load_cbf_file(path) } else { self.load_hdf5_master(path) }
+        if crate::cbf_loader::is_cbf_path(path) { self.load_cbf_file(path) } else { self.load_hdf5_selection(path) }
     }
 
     fn set_series(&mut self, source: Option<FileSeries>, index: usize) {
@@ -638,7 +644,7 @@ impl PumpkinApp {
         self.request_frame(self.frame_index);
     }
 
-    pub fn open_hdf5_dialog(&mut self) {
+    fn open_file_dialog(&mut self) {
         if let Some(ref loc) = self.last_location {
             self.file_dialog.config_mut().initial_directory = loc.clone();
         }
@@ -661,7 +667,7 @@ impl PumpkinApp {
                     ui.label("Ctrl-0"); ui.label("Fit image to view"); ui.end_row();
                     ui.label("Ctrl-1"); ui.label("Zoom to 1:1"); ui.end_row();
                     ui.label("Left / Right"); ui.label("Previous / Next frame"); ui.end_row();
-                    ui.label("Ctrl+O"); ui.label("Open HDF5 master or CBF image"); ui.end_row();
+                    ui.label("Ctrl+O"); ui.label("Open HDF5 or CBF image"); ui.end_row();
                     ui.label("Ctrl+G"); ui.label("Go to frame number"); ui.end_row();
                     ui.label("Ctrl+S"); ui.label("Save current image as PNG"); ui.end_row();
                     ui.label("Ctrl+C"); ui.label("Copy current image to clipboard"); ui.end_row();
@@ -671,7 +677,8 @@ impl PumpkinApp {
                     ui.label("Ctrl+R"); ui.label("Toggle resolution rings"); ui.end_row();
                     ui.label("Ctrl+I"); ui.label("Toggle intensity profiles"); ui.end_row();
                     if self.eiger_tools_enabled {
-                        ui.label("Ctrl+Z"); ui.label("Undo mask brush stroke (Eiger Tools)"); ui.end_row();
+                        ui.label("Ctrl+Z"); ui.label("Undo mask brush stroke"); ui.end_row();
+                        ui.label("Ctrl+Shift+Z"); ui.label("Redo mask brush stroke"); ui.end_row();
                     }
                     ui.label("F11"); ui.label("Toggle fullscreen"); ui.end_row();
                     ui.label("?"); ui.label("Show this help"); ui.end_row();
@@ -680,155 +687,13 @@ impl PumpkinApp {
 
                 ui.add_space(10.0);
                 ui.separator();
-                ui.label(format!("Pumpkin v{}", env!("APP_VERSION")));
+                ui.label(format!("Pumpkin v{}   •   Uptime {}", env!("APP_VERSION"), Self::format_uptime(self.start_time.elapsed())));
             });
 
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             open = false;
         }
         self.show_help = open;
-    }
-
-    fn show_actions_window(&mut self, ctx: &Context) {
-        if !self.show_actions {
-            return;
-        }
-
-        let mut open = self.show_actions;
-        egui::Window::new("Actions")
-            .collapsible(false)
-            .resizable(false)
-            .open(&mut open)
-            .show(ctx, |ui| {
-                ui.heading("Open file");
-                ui.horizontal(|ui| {
-                    if ui.button("Open…").on_hover_text("Open HDF5 master or CBF image file (Ctrl+O)").clicked() {
-                        self.open_hdf5_dialog();
-                    }
-                    let save_enabled = self.frame.is_some();
-                    if ui.add_enabled(save_enabled, egui::Button::new("Save PNG"))
-                        .on_hover_text("Save current image with overlays as PNG (Ctrl+S)")
-                        .clicked()
-                    {
-                        self.save_png();
-                    }
-                    if ui.add_enabled(save_enabled, egui::Button::new("Copy image"))
-                        .on_hover_text("Copy current image with overlays to the clipboard (Ctrl+C)")
-                        .clicked()
-                    {
-                        self.copy_image(ctx);
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Save scaling factor:");
-                    ui.add(egui::Slider::new(&mut self.save_scale, 10..=100).step_by(10.0).suffix("%"));
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Copy scaling factor:");
-                    ui.add(egui::Slider::new(&mut self.copy_scale, 10..=100).step_by(10.0).suffix("%"));
-                });
-                ui.checkbox(&mut self.visible_only, "Only visible pixels")
-                    .on_hover_text("Save/copy just the part of the image shown in the viewport");
-                if let Some(db) = self.data_browser.as_mut() {
-                    let mut max = db.recent_max();
-                    ui.horizontal(|ui| {
-                        ui.label("Recent scans kept:");
-                        if ui.add(egui::DragValue::new(&mut max).range(0..=200))
-                            .on_hover_text("Older entries are dropped from the list and from disk (config: recent_monitored_max)")
-                            .changed()
-                        {
-                            db.set_recent_max(max);
-                        }
-                    });
-                }
-
-                ui.add_space(8.0);
-                ui.heading("Connection");
-                ui.horizontal(|ui| {
-                    ui.label("DCU URL:");
-                    ui.text_edit_singleline(&mut self.dcu_url);
-                });
-                if self.connected {
-                    if ui.button("Disconnect").clicked() {
-                        self.disconnect();
-                    }
-                } else if ui.button("Connect").clicked() {
-                    self.connect();
-                }
-
-                ui.add_space(8.0);
-                ui.heading("Commands file");
-                let mut enabled = self.commands_file_enabled;
-                if ui.checkbox(&mut enabled, "Enabled").changed() {
-                    self.set_commands_file_enabled(enabled);
-                }
-                egui::Grid::new("commands_file_grid").num_columns(2).show(ui, |ui| {
-                    ui.label("Path");
-                    let path_resp = ui.text_edit_singleline(&mut self.commands_file_path);
-                    ui.end_row();
-                    ui.label("Interval");
-                    let interval_resp = ui.add(
-                        egui::DragValue::new(&mut self.commands_file_poll_interval_ms)
-                            .speed(50.0)
-                            .range(50..=60_000)
-                            .suffix(" ms"),
-                    );
-                    ui.end_row();
-                    if (path_resp.lost_focus() || interval_resp.changed()) && self.commands_file_enabled {
-                        self.restart_commands_file_watcher();
-                    }
-                });
-
-                ui.add_space(8.0);
-                ui.heading("Overlays");
-
-                ui.checkbox(&mut self.overlays.show_beam_center, "Beam center");
-                egui::Grid::new("beam_center_grid").num_columns(2).show(ui, |ui| {
-                    ui.label("  Color");
-                    ui.color_edit_button_srgba(&mut self.overlays.beam_center_color);
-                    ui.end_row();
-                    ui.label("  Width");
-                    ui.add(egui::Slider::new(&mut self.overlays.beam_center_stroke_width, 0.5..=5.0));
-                    ui.end_row();
-                });
-
-                ui.checkbox(&mut self.overlays.show_resolution_rings, "Resolution rings");
-                egui::Grid::new("rings_grid").num_columns(2).show(ui, |ui| {
-                    ui.label("  Color");
-                    ui.color_edit_button_srgba(&mut self.overlays.ring_color);
-                    ui.end_row();
-                    ui.label("  Width");
-                    ui.add(egui::Slider::new(&mut self.overlays.ring_stroke_width, 0.5..=5.0));
-                    ui.end_row();
-                    ui.label("  Font scale");
-                    ui.add(egui::Slider::new(&mut self.overlays.ring_font_scale, 0.5..=3.0));
-                    ui.end_row();
-                });
-
-                ui.add_space(8.0);
-                ui.heading("Viewport");
-                egui::Grid::new("viewport_grid").num_columns(2).show(ui, |ui| {
-                    ui.label("Zoom speed");
-                    ui.add(
-                        egui::Slider::new(&mut self.zoom_speed, 0.001..=0.1)
-                            .step_by(0.001)
-                            .fixed_decimals(3),
-                    );
-                    ui.end_row();
-                });
-
-                ui.add_space(8.0);
-                ui.heading("Line profile");
-                egui::Grid::new("line_profile_grid").num_columns(2).show(ui, |ui| {
-                    ui.label("Width");
-                    ui.add(egui::DragValue::new(&mut self.line_profile_width).range(1u32..=200).suffix(" px"));
-                    ui.end_row();
-                });
-            });
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            open = false;
-        }
-        self.show_actions = open;
     }
 
     fn set_commands_file_enabled(&mut self, enabled: bool) {
@@ -901,7 +766,7 @@ impl PumpkinApp {
         if matches!(&self.file_series, Some(FileSeries::Hdf5(master, _)) if master == path) {
             return Ok(());
         }
-        self.load_hdf5_master(path).map_err(|e| {
+        self.load_hdf5_selection(path).map_err(|e| {
             let msg = format!("failed to load {}: {e:#}", path.display());
             eprintln!("Remote: {msg}");
             msg
@@ -1173,324 +1038,11 @@ impl PumpkinApp {
     }
 
     fn tools_open(&self) -> bool {
-        self.show_panel && self.show_inspector && self.eiger_tools_enabled
-            && self.editing_mask && self.tools_lock.is_unlocked()
+        self.mask_return_view.is_some() && self.eiger_tools_enabled && self.tools_lock.is_unlocked()
     }
 
-    /// Draw a styled accordion header. Returns true if it was clicked.
-    fn accordion_header(ui: &mut Ui, title: &str, is_open: bool) -> bool {
-        let height = 30.0;
-        let closed_bg = egui::Color32::from_rgb(0x76, 0x07, 0x59);
-        let open_bg   = egui::Color32::from_rgb(0x9e, 0x1a, 0x80);
-        let hover_bg  = egui::Color32::from_rgb(0x86, 0x17, 0x69);
-        let (rect, response) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), height),
-            egui::Sense::click(),
-        );
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
-
-        if ui.is_rect_visible(rect) {
-            let fill = if is_open {
-                open_bg
-            } else if response.hovered() {
-                hover_bg
-            } else {
-                closed_bg
-            };
-            ui.painter().rect_filled(rect, 0.0, fill);
-
-            // Draw focus indicator
-            if response.has_focus() {
-                ui.painter().rect_stroke(rect, 0.0, ui.visuals().selection.stroke, egui::StrokeKind::Inside);
-            }
-
-            ui.painter().text(
-                rect.left_center() + egui::vec2(10.0, 0.0),
-                egui::Align2::LEFT_CENTER,
-                title,
-                egui::FontId::proportional(13.0),
-                egui::Color32::WHITE,
-            );
-        }
-        response.clicked()
-    }
-
-    fn show_inspector_panel(&mut self, ui: &mut Ui) {
-        if Self::accordion_header(ui, "Current dataset", !self.editing_mask) { self.editing_mask = false; }
-        if !self.editing_mask {
-        ui.add_space(4.0);
-        ui.heading("Metadata");
-        if let Some(ref frame) = self.frame {
-            let meta = &frame.metadata;
-            egui::Grid::new("meta_grid").num_columns(2).show(ui, |ui| {
-                macro_rules! row {
-                    ($label:expr, $val:expr) => {
-                        ui.label($label);
-                        ui.label($val);
-                        ui.end_row();
-                    };
-                }
-                row!("Size", format!("{}×{}", frame.width, frame.height));
-                row!("Beam X", meta.beam_center_x.map_or("-".into(), |v| format!("{v:.1} px")));
-                row!("Beam Y", meta.beam_center_y.map_or("-".into(), |v| format!("{v:.1} px")));
-                row!("Distance", meta.detector_distance.map_or("-".into(), |v| format!("{:.1} mm", v * 1000.0)));
-                row!("Wavelength", meta.wavelength.map_or("-".into(), |v| format!("{v:.4} Å")));
-                row!("Energy", meta.incident_energy.map_or("-".into(), |v| format!("{:.3} keV", v / 1000.0)));
-                row!("Exposure", meta.exposure_time.map_or("-".into(), |v| format!("{v:.4} s")));
-                if let Some(n) = meta.nimages {
-                    row!("# images", n.to_string());
-                }
-                if let Some(n) = meta.ntrigger {
-                    row!("# triggers", n.to_string());
-                }
-                if let Some(n) = meta.image_number {
-                    row!("Image #", n.to_string());
-                }
-                if let Some(ref p) = meta.name_pattern {
-                    if let Some(name) = crate::text::display_name(p) {
-                        row!("Name", name.to_string());
-                    }
-                }
-                if let Some(ref d) = meta.data_collection_date {
-                    row!("Collect date", d.clone());
-                }
-            });
-        } else {
-            ui.label("No image loaded.");
-        }
-
-        ui.separator();
-        ui.heading("Profiles");
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut self.overlays.show_projections, "Show")
-                .on_hover_text("Plot each pixel column's intensity under the image and each row's to its right, for the visible region (Ctrl+I)");
-            ui.checkbox(&mut self.overlays.projections_log, "Log")
-                .on_hover_text("Logarithmic profile scale");
-            ui.checkbox(&mut self.overlays.projections_mean, "Mean")
-                .on_hover_text("Mean of each column/row instead of the sum");
-        });
-
-        ui.separator();
-        ui.heading("Contrast");
-        let (run_auto, run_region) = ui.horizontal(|ui| {
-            ui.checkbox(&mut self.contrast.auto, "Auto")
-                .on_hover_text("Recompute Background/Foreground from the whole image on every new frame");
-            let run = ui.add_enabled(self.frame.is_some(), egui::Button::new("Run"))
-                .on_hover_text("Recompute Background/Foreground from the whole image now")
-                .clicked();
-            let region = ui.add_enabled(self.frame.is_some(), egui::Button::new("Region"))
-                .on_hover_text("Auto contrast from visible region")
-                .clicked();
-            ui.checkbox(&mut self.auto_region, "Auto-region")
-                .on_hover_text("Re-run region contrast after every pan or zoom");
-            (run, region)
-        }).inner;
-        if run_auto {
-            if let Some(frame) = self.frame.clone() {
-                let (vmin, vmax) = auto_contrast(&frame);
-                self.contrast.vmin = vmin;
-                self.contrast.vmax = vmax;
-            }
-        }
-        if run_region {
-            if let Some(frame) = self.frame.clone() {
-                let (vmin, vmax) = auto_contrast_region(&frame, &self.view, self.last_viewport_rect);
-                self.contrast.vmin = vmin;
-                self.contrast.vmax = vmax;
-            }
-        }
-
-        let frame_max = self.effective_saturation() as f32;
-        let vmin_max = (self.contrast.vmax - 1.0).max(1.0);
-        ui.add_enabled(
-            !self.contrast.auto,
-            egui::Slider::new(&mut self.contrast.vmin, 0.0..=vmin_max)
-                .logarithmic(true)
-                .smallest_positive(1.0)
-                .fixed_decimals(1)
-                .text("Background"),
-        ).on_hover_text("Pixel value mapped to the darkest colour (black point)");
-        ui.add_enabled(
-            !self.contrast.auto,
-            egui::Slider::new(&mut self.contrast.vmax, self.contrast.vmin..=frame_max)
-                .logarithmic(true)
-                .smallest_positive(1.0)
-                .fixed_decimals(1)
-                .text("Foreground"),
-        ).on_hover_text("Pixel value mapped to the brightest colour (white point); capped by the saturation threshold");
-        ui.add(
-            egui::Slider::new(&mut self.contrast.gamma_correction, 1.0..=10.0)
-                .step_by(0.1)
-                .text("Gamma"),
-        ).on_hover_text("Gamma correction applied after the colormap");
-
-        // Saturation override
-        let sat_changed = ui.horizontal(|ui| {
-            let before = (self.saturation_override_enabled, self.saturation_override_value);
-            ui.checkbox(&mut self.saturation_override_enabled, "Force saturation")
-                .on_hover_text("Override the detector-reported saturation threshold used to clip overflowed pixels");
-            ui.add_enabled(
-                self.saturation_override_enabled,
-                egui::DragValue::new(&mut self.saturation_override_value).range(1..=u16::MAX),
-            ).on_hover_text("Saturation threshold (counts); pixels at or above this render as black");
-            (self.saturation_override_enabled, self.saturation_override_value) != before
-        }).inner;
-        if sat_changed {
-            self.image_texture = crate::image_render::ImageTexture::default();
-            let sat = self.effective_saturation();
-            if let Some(ref mut frame) = self.frame {
-                Arc::make_mut(frame).saturation_value = sat;
-            }
-        }
-
-        // Histogram
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut self.contrast.histogram_log, "Log bins")
-                .on_hover_text("Scale histogram bar heights logarithmically (display only, does not affect the image)");
-            ui.add(
-                egui::Slider::new(&mut self.contrast.histogram_bins, 32..=512)
-                    .step_by(32.0)
-                    .text("Bins"),
-            ).on_hover_text("Number of histogram bins");
-        });
-        let hist_height = 80.0;
-        let (rect, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), hist_height), egui::Sense::hover());
-        if ui.is_rect_visible(rect) {
-            if let Some(ref frame) = self.frame {
-                let n_bins = self.contrast.histogram_bins;
-                let sat = self.effective_saturation();
-                let frame_ptr = Arc::as_ptr(frame) as usize;
-                let cache_valid = self.histogram_cache.as_ref()
-                    .is_some_and(|(p, s, n, _)| *p == frame_ptr && *s == sat && *n == n_bins);
-                if !cache_valid {
-                    let mut counts = vec![0u32; n_bins];
-                    for (i, &v) in frame.pixels.iter().enumerate() {
-                        if !frame.is_masked_index(i) && v < sat {
-                            let bin = ((v as usize * n_bins) / sat as usize).min(n_bins - 1);
-                            counts[bin] += 1;
-                        }
-                    }
-                    self.histogram_cache = Some((frame_ptr, sat, n_bins, counts));
-                }
-                let counts = &self.histogram_cache.as_ref().unwrap().3;
-                let heights: Vec<f32> = counts
-                    .iter()
-                    .map(|&c| if self.contrast.histogram_log {
-                        if c > 0 { (c as f32).ln() } else { 0.0 }
-                    } else {
-                        c as f32
-                    })
-                    .collect();
-                let max_h = heights.iter().cloned().fold(0.0f32, f32::max).max(1.0);
-                let painter = ui.painter();
-                painter.rect_filled(rect, 0.0, egui::Color32::from_gray(20));
-                let bar_w = rect.width() / n_bins as f32;
-                for (i, &h) in heights.iter().enumerate() {
-                    let norm = h / max_h;
-                    let x0 = rect.left() + i as f32 * bar_w;
-                    let y0 = rect.bottom() - norm * rect.height();
-                    painter.rect_filled(
-                        egui::Rect::from_min_max(
-                            egui::pos2(x0, y0),
-                            egui::pos2(x0 + bar_w + 0.5, rect.bottom()),
-                        ),
-                        0.0,
-                        egui::Color32::from_gray(180),
-                    );
-                }
-                // vmin / vmax markers
-                let to_x = |v: f32| rect.left() + (v / sat as f32).clamp(0.0, 1.0) * rect.width();
-                let stroke_vmin = egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(80, 200, 80));
-                let stroke_vmax = egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(200, 80, 80));
-                let vmin_x = to_x(self.contrast.vmin);
-                let vmax_x = to_x(self.contrast.vmax);
-                painter.line_segment([egui::pos2(vmin_x, rect.top()), egui::pos2(vmin_x, rect.bottom())], stroke_vmin);
-                painter.line_segment([egui::pos2(vmax_x, rect.top()), egui::pos2(vmax_x, rect.bottom())], stroke_vmax);
-            } else {
-                ui.painter().rect_filled(rect, 0.0, egui::Color32::from_gray(20));
-            }
-        }
-
-        egui::ComboBox::from_label("Colormap")
-            .selected_text(self.contrast.colormap.label())
-            .show_ui(ui, |ui| {
-                for &cmap in Colormap::ALL {
-                    ui.selectable_value(&mut self.contrast.colormap, cmap, cmap.label());
-                }
-            })
-            .response
-            .on_hover_text("Colour palette used to render pixel intensities");
-
-        // Colormap preview bar — full panel width, 1 px per sample.
-        let bar_height = 16.0;
-        let (rect, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), bar_height), egui::Sense::hover());
-        if ui.is_rect_visible(rect) {
-            let painter = ui.painter();
-            let n = rect.width().ceil() as usize;
-            let gamma = self.contrast.gamma_correction;
-            let att = |c: u8| -> u8 { ((c as f32 / 255.0).powf(gamma) * 255.0).round() as u8 };
-            for i in 0..n {
-                let t = i as f32 / (n.saturating_sub(1)) as f32;
-                let [r, g, b] = self.contrast.colormap.apply(t);
-                let (r, g, b) = (att(r), att(g), att(b));
-                painter.rect_filled(
-                    egui::Rect::from_min_max(
-                        egui::pos2(rect.left() + i as f32, rect.top()),
-                        egui::pos2(rect.left() + i as f32 + 1.0, rect.bottom()),
-                    ),
-                    0.0,
-                    egui::Color32::from_rgb(r, g, b),
-                );
-            }
-        }
-        }
-
-        // -- Eiger Tools (only when a DCU URL is configured) --
-        if self.eiger_tools_enabled {
-            if Self::accordion_header(ui, "Eiger Tools", self.editing_mask) { self.editing_mask = true; }
-            if self.tools_open() {
-                self.mask_editor.show(ui, &self.dcu_url);
-                ui.add_space(4.0);
-                if ui.button("Lock").on_hover_text("Require the password again (edits are kept)").clicked() {
-                    self.tools_lock.lock();
-                    self.mask_editor.cancel_confirm();
-                }
-            } else if self.editing_mask {
-                self.tools_lock.show(ui);
-            }
-        }
-
-    }
-
-    /// Uptime, Actions and Help links, pinned to the bottom of the side panel.
-    fn show_panel_footer(&mut self, ui: &mut Ui) {
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(format!("Uptime {}", Self::format_uptime(self.start_time.elapsed())));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.link("Help (?)").clicked() {
-                    self.show_help = true;
-                }
-                if ui.link("Actions…").clicked() {
-                    self.show_actions = true;
-                }
-            });
-        });
-        ui.add_space(4.0);
-    }
-
-    fn show_viewport(&mut self, ctx: &Context, ui: &mut Ui) {
-        let total_rect = ui.available_rect_before_wrap();
-
-        // Reserve the bottom quarter for the Dozor quality chart when data is present and not collapsed.
-        let chart_visible = self.dozor_data.is_some() && !self.dozor_collapsed;
-        let available = if chart_visible {
-            total_rect.with_max_y(total_rect.min.y + total_rect.height() * 0.75)
-        } else {
-            total_rect
-        };
+    fn show_viewport(&mut self, ctx: &Context, ui: &mut Ui, status: Option<&egui::Painter>) {
+        let available = ui.available_rect_before_wrap();
 
         // Intensity profiles take a strip under and to the right of the image.
         let s = crate::projections::PLOT_SIZE;
@@ -1508,7 +1060,14 @@ impl PumpkinApp {
         };
 
         self.last_viewport_rect = available;
-        let response = ui.allocate_rect(available, egui::Sense::click_and_drag());
+        // The central panel is added last. Keep the plot's resize grip out
+        // of the image pan target so either side of the divider is draggable.
+        let mut pan_rect = available;
+        if self.show_panel && self.mask_return_view.is_none() && self.dozor_data.is_some()
+            && !self.dozor_collapsed && !profiles {
+            pan_rect.max.y -= ui.style().interaction.resize_grab_radius_side;
+        }
+        let response = ui.allocate_rect(pan_rect, egui::Sense::click_and_drag());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, "Detector image viewport"));
         if let Some((bottom, right)) = profile_rects {
             let corner = egui::Rect::from_min_max(right.left_bottom(), bottom.right_bottom() + egui::vec2(s, 0.0));
@@ -1517,16 +1076,6 @@ impl PumpkinApp {
                     .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, label));
             }
         }
-
-        // Allocate the chart area now so egui accounts for it in the layout.
-        let chart_response = if chart_visible {
-            let crect = total_rect.with_min_y(available.max.y);
-            let resp = ui.allocate_rect(crect, egui::Sense::click());
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, "Dozor quality chart"));
-            Some(resp)
-        } else {
-            None
-        };
 
         // While the Eiger Tools section is open the pixel mask is drawn over the image, or on
         // its own (`mask_only`) when there is no image of the same size.
@@ -1635,6 +1184,10 @@ impl PumpkinApp {
                     self.contrast.vmax = vmax;
                 }
             }
+        }
+
+        if let Some(painter) = status {
+            self.paint_status(painter, frame, response.hover_pos());
         }
 
         // Right-button drag: start or update the line profile.
@@ -1769,17 +1322,17 @@ impl PumpkinApp {
         // Hover tooltip balloon: pixel coords, value, and resolution near the cursor.
         // tooltip_rect is saved so the loupe can avoid overlapping it.
         let mut tooltip_rect: Option<egui::Rect> = None;
-        if let Some(hover) = response.hover_pos() {
+        if self.show_tooltip && let Some(hover) = response.hover_pos() {
             let img_pos = self.view.screen_to_image(hover, available.min);
-            let ix = img_pos.x as i64;
-            let iy = img_pos.y as i64;
+            let ix = img_pos.x.floor() as i64;
+            let iy = img_pos.y.floor() as i64;
             if ix >= 0 && iy >= 0 && ix < frame.width as i64 && iy < frame.height as i64 {
                 let pixel_index = (iy as u32 * frame.width + ix as u32) as usize;
                 if !frame.is_masked_index(pixel_index) {
                     let value = frame.pixels[pixel_index];
                     let resolution = viewport::pixel_to_resolution(ix as f64, iy as f64, frame);
 
-                    let line1 = format!("x={ix}  y={iy}  ={value}");
+                    let line1 = format!("x={ix}  y={iy}  I={value}");
                     let line2 = resolution.map(|d| format!("d = {d:.2} Å"));
 
                     let font = egui::FontId::monospace(12.0);
@@ -1954,72 +1507,6 @@ impl PumpkinApp {
             }
         }
 
-        // Dozor toggle button — shown whenever dozor data is loaded.
-        if self.dozor_data.is_some() {
-            let label = if self.dozor_collapsed { "⏶ Dozor" } else { "⏷ Dozor" };
-            let btn_w = 58.0_f32;
-            let btn_h = 15.0_f32;
-            let btn_rect = egui::Rect::from_min_size(
-                egui::pos2(available.right() - btn_w - 6.0, available.bottom() - btn_h - 4.0),
-                egui::vec2(btn_w, btn_h),
-            );
-            let toggle_resp = ui.allocate_rect(btn_rect, egui::Sense::click());
-            ui.painter().rect_filled(
-                btn_rect,
-                3.0,
-                egui::Color32::from_rgba_unmultiplied(0, 0, 0, 170),
-            );
-            ui.painter().text(
-                btn_rect.center(),
-                egui::Align2::CENTER_CENTER,
-                label,
-                egui::FontId::proportional(11.0),
-                egui::Color32::WHITE,
-            );
-            if toggle_resp.clicked() {
-                self.dozor_collapsed = !self.dozor_collapsed;
-            }
-        }
-
-        // Dozor quality chart in the bottom quarter.
-        let mut chart_clicked_number: Option<usize> = None;
-        if let (Some(data), Some(cresp)) = (&self.dozor_data, chart_response) {
-            let crect = total_rect.with_min_y(available.max.y);
-            crate::dozor::draw_chart(ui.painter(), crect, data, self.frame_index);
-            let dozor_frame_at = |pos: egui::Pos2| {
-                let first_number = data.frames.first()?.number as f32;
-                let last_number = data.frames.last()?.number as f32;
-                let number_span = (last_number - first_number).max(1.0);
-                let t = ((pos.x - crect.left()) / crect.width()).clamp(0.0, 1.0);
-                let number = first_number + t * number_span;
-                data.frames.iter().min_by(|a, b| {
-                    let da = (a.number as f32 - number).abs();
-                    let db = (b.number as f32 - number).abs();
-                    da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
-                })
-            };
-
-            // Click to navigate to frame.
-            if cresp.clicked() {
-                if let Some(cpos) = cresp.interact_pointer_pos() {
-                    chart_clicked_number = dozor_frame_at(cpos).map(|f| f.number as usize);
-                }
-            }
-
-            // Hover tooltip (consumes cresp, must be last).
-            if let Some(hpos) = cresp.hover_pos() {
-                if let Some(f) = dozor_frame_at(hpos) {
-                    cresp.on_hover_text(format!(
-                        "Frame {}\nScore: {:.1}\nSpots: {}\nRes: {:.3} Å",
-                        f.number, f.score, f.spots as u32, f.resolution
-                    ));
-                }
-            }
-        }
-        // Apply chart navigation outside the dozor_data borrow.
-        if let Some(number) = chart_clicked_number {
-            self.do_goto_frame(number);
-        }
     }
 
     fn show_line_profile_window(&mut self, ctx: &Context) {
@@ -2207,7 +1694,7 @@ impl eframe::App for PumpkinApp {
         let next_image_shortcut = KeyboardShortcut::new(Modifiers::NONE, Key::ArrowRight);
         let previous_image_shortcut = KeyboardShortcut::new(Modifiers::NONE, Key::ArrowLeft);
         let goto_shortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::G);
-        let open_hdf5_shortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
+        let open_file_shortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
         let fit_shortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Num0);
         let zoom11_shortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Num1);
         let help_shortcut = KeyboardShortcut::new(Modifiers::NONE, Key::Questionmark);
@@ -2215,6 +1702,7 @@ impl eframe::App for PumpkinApp {
         let fullscreen_shortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F11);
         let save_png_shortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
         let movie_shortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::P);
+        let redo_shortcut = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
         let undo_shortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
         let rings_shortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::R);
         let projections_shortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::I);
@@ -2232,7 +1720,8 @@ impl eframe::App for PumpkinApp {
         if ctx.input_mut(|i| i.consume_shortcut(&projections_shortcut)) {
             self.overlays.show_projections = !self.overlays.show_projections;
         }
-        if ctx.input_mut(|i| i.consume_shortcut(&movie_shortcut)) {
+        let editing = self.mask_return_view.is_some();
+        if !editing && ctx.input_mut(|i| i.consume_shortcut(&movie_shortcut)) {
             self.toggle_movie();
         }
 
@@ -2240,7 +1729,7 @@ impl eframe::App for PumpkinApp {
             self.show_help = !self.show_help;
         }
 
-        if ctx.input_mut(|i| i.consume_shortcut(&panel_shortcut)) {
+        if !editing && ctx.input_mut(|i| i.consume_shortcut(&panel_shortcut)) {
             self.show_panel = !self.show_panel;
         }
 
@@ -2261,35 +1750,31 @@ impl eframe::App for PumpkinApp {
         if self.tools_open() {
             self.mask_editor.show_confirm(ctx, &self.dcu_url);
         }
-        if self.tools_open()
-            && !ctx.wants_keyboard_input()
-            && ctx.input_mut(|i| i.consume_shortcut(&undo_shortcut))
-        {
-            self.mask_editor.undo();
-        }
-
-        self.show_actions_window(ctx);
-        self.show_line_profile_window(ctx);
-
-        if self.file_series.is_some() && ctx.input_mut(|i| i.consume_shortcut(&goto_shortcut)) {
-            self.show_help = false;
-            self.show_goto_frame = true;
-            self.goto_frame_needs_focus = true;
-            self.goto_frame_input.clear();
-        }
-
-        if ctx.input_mut(|i| i.consume_shortcut(&open_hdf5_shortcut)) {
-            self.open_hdf5_dialog();
-        }
-
-        if ctx.input_mut(|i| i.consume_shortcut(&fit_shortcut)) {
-            if let Some(ref frame) = self.frame {
-                self.view.fit_to(frame.width as f32, frame.height as f32, self.last_viewport_rect);
+        if self.tools_open() && !ctx.wants_keyboard_input() {
+            if ctx.input_mut(|i| i.consume_shortcut(&redo_shortcut)) {
+                self.mask_editor.redo();
+            } else if ctx.input_mut(|i| i.consume_shortcut(&undo_shortcut)) {
+                self.mask_editor.undo();
             }
         }
 
+        self.show_dialog(ctx);
+        self.show_line_profile_window(ctx);
+
+        if !editing && self.file_series.is_some() && ctx.input_mut(|i| i.consume_shortcut(&goto_shortcut)) {
+            self.open_frame_dialog();
+        }
+
+        if !editing && ctx.input_mut(|i| i.consume_shortcut(&open_file_shortcut)) {
+            self.open_file_dialog();
+        }
+
+        if ctx.input_mut(|i| i.consume_shortcut(&fit_shortcut)) {
+            self.fit_image();
+        }
+
         if ctx.input_mut(|i| i.consume_shortcut(&zoom11_shortcut)) {
-            if self.frame.is_some() && self.last_viewport_rect.is_positive() {
+            if (self.frame.is_some() || self.tools_open()) && self.last_viewport_rect.is_positive() {
                 self.view.zoom_to_one(self.last_viewport_rect);
             }
         }
@@ -2298,7 +1783,7 @@ impl eframe::App for PumpkinApp {
             self.goto_frame(ctx);
         }
 
-        if ctx.input_mut(|i| i.consume_shortcut(&save_png_shortcut)) {
+        if !editing && ctx.input_mut(|i| i.consume_shortcut(&save_png_shortcut)) {
             println!("saving PNG...");
 
             self.save_png();
@@ -2307,7 +1792,7 @@ impl eframe::App for PumpkinApp {
         // egui-winit turns Ctrl+C (with or without Shift) into Event::Copy and never
         // emits the key event, so a KeyboardShortcut for it can't match. Use the event
         // instead, unless a text field is focused and wants it for its own copy.
-        if !ctx.wants_keyboard_input() {
+        if !editing && !ctx.wants_keyboard_input() {
             let copy_requested = ctx.input_mut(|i| {
                 let before = i.events.len();
                 i.events.retain(|e| !matches!(e, egui::Event::Copy));
@@ -2331,7 +1816,7 @@ impl eframe::App for PumpkinApp {
             let grouping = self.hdf5_grouping.max(1);
             let old_index = self.frame_index;
 
-            if mouse_over_viewport {
+            if !editing && mouse_over_viewport {
                 if ctx.input_mut(|i| i.consume_shortcut(&previous_image_shortcut)) && self.frame_index >= grouping {
                     self.frame_index -= grouping;
                 }
@@ -2397,7 +1882,7 @@ impl eframe::App for PumpkinApp {
         }
         self.monitor_contrast = Some(cur_contrast);
 
-        let poll_got_frame = !self.monitor_hold && self.poll_new_frame();
+        let poll_got_frame = !editing && !self.monitor_hold && self.poll_new_frame();
         if poll_got_frame {
             ctx.request_repaint();
         }
@@ -2405,7 +1890,7 @@ impl eframe::App for PumpkinApp {
         // Pause just expired and the monitor hasn't delivered a new batch yet —
         // immediately display the last cached frame rather than waiting up to
         // poll_period_ms for the next poll.
-        if !self.monitor_hold && just_resumed && !poll_got_frame && !self.on_demand_active && !self.monitor_frames.is_empty() {
+        if !editing && !self.monitor_hold && just_resumed && !poll_got_frame && !self.on_demand_active && !self.monitor_frames.is_empty() {
             self.monitor_selected_id = self.monitor_image_ids.last().copied();
             self.monitor_prefetcher.invalidate();
             self.monitor_prefetcher.submit_batch(
@@ -2462,7 +1947,7 @@ impl eframe::App for PumpkinApp {
             let focused   = ctx.input(|i| i.viewport().focused.unwrap_or(true));
             let idle      = self.is_idle_paused();
 
-            let desired_period = if minimized || idle || self.monitor_hold {
+            let desired_period = if minimized || idle || editing || self.monitor_hold {
                 0 // paused — no fetches while hidden or idle
             } else if focused {
                 self.poll_period_ms
@@ -2503,7 +1988,7 @@ impl eframe::App for PumpkinApp {
                 self.save_last_location();
             }
             if let Err(e) = self.load_image_file(&path) {
-                eprintln!("Failed to open {}: {e:#}", path.display());
+                self.frame_error = Some(format!("Failed to open {}: {e:#}", path.display()));
             }
         }
 
@@ -2515,7 +2000,7 @@ impl eframe::App for PumpkinApp {
             }
         }
 
-        let browser_file = self.show_layout(ctx);
+        let (browser_file, status) = self.show_layout(ctx);
         if let Some(path) = browser_file {
             self.disconnect();
             if let Some(parent) = path.parent() {
@@ -2523,12 +2008,12 @@ impl eframe::App for PumpkinApp {
                 self.save_last_location();
             }
             if let Err(e) = self.load_image_file(&path) {
-                eprintln!("Data browser: failed to open {}: {e}", path.display());
+                self.frame_error = Some(format!("Failed to open {}: {e:#}", path.display()));
             }
         }
 
-        CentralPanel::default().show(ctx, |ui| {
-            self.show_viewport(ctx, ui);
+        CentralPanel::default().frame(egui::Frame::new().fill(theme::CANVAS)).show(ctx, |ui| {
+            self.show_viewport(ctx, ui, status.as_ref());
         });
     }
 }

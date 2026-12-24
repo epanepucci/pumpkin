@@ -11,13 +11,14 @@ A desktop application for viewing X-ray diffraction images from DECTRIS EIGER de
 ## Features
 
 - **Live monitoring** — polls a DECTRIS DCU (Data Collection Unit) via the SIMPLON API and displays frames as they arrive
-- **File browser** — open HDF5 (NXmx master files) or a numbered CBF sequence from disk. The bottom timeline supports scrubbing and playback
+- **File browser** — open an NXmx master, a linked `*_data_<number>.h5` file or a numbered CBF sequence. Opening a data file jumps to its first frame in the full series. The bottom timeline supports scrubbing and playback
 - **Data browser** — hierarchical beamline archive browser with configurable folder layouts; discovers proposals via OS group membership
 - **Viewport** — zoom/pan with mouse, fit-to-view, export the current frame as PNG
-- **Contrast controls** — auto (histogram percentiles of valid non-zero pixels, robust to hot pixels; also available for the visible region only) and manual min/max, gamma correction, multiple colormaps (Inferno, Standard, Grayscale, Rocket, Heat), log-scale histogram
+- **Contrast controls** — auto (histogram percentiles of valid non-zero pixels, robust to hot pixels; also available for the visible region only) and manual min/max, gamma correction, multiple colormaps (Inferno, Standard, Grayscale, Rocket, Heat), interactive histogram with draggable background and foreground handles
 - **Overlays** — configurable resolution rings (d-spacing in Å) and beam-center crosshair drawn on the image
-- **Hover tooltip** — balloon near the cursor showing pixel coordinates, raw value, and d-spacing at that position (requires beam geometry metadata)
-- **Dozor integration** — display per-frame quality scores (Dozor score, spot count, visible resolution) loaded from a JSON file
+- **Status bar and optional tooltip** — inspect pixel coordinates, counts and d-spacing (when geometry is available). The status bar also shows zoom and, on wider windows, dimensions, beam energy and detector distance.
+- **Dozor integration** — resize the quality chart and scrub through frames using the shared chart and timeline axis
+- **Pixel mask editor** — download a detector mask, paint and erase additions, undo or redo strokes, and review changes before a verified upload
 - **Remote control** — TCP socket (default port 8100) and optional commands file for external tools to push `{"file": ..., "frame": ...}` commands
 - **Idle pause** — automatically slows or pauses monitor polling when the window is idle to avoid hammering the detector
 
@@ -80,7 +81,7 @@ Options:
 
 When `--dcu-url` is given on the command line, pumpkin connects automatically on startup.
 
-The "Eiger Tools" section is only shown when a DCU URL is set, with `--dcu-url` or `dcu_url` in the config file.
+The password-protected **Tools → Pixel mask editor** is available when a DCU URL is set, with `--dcu-url` or `dcu_url` in the config file.
 
 ## Configuration
 
@@ -136,7 +137,7 @@ resolution = 3.669
 
 ## Data Browser
 
-The side panel includes a hierarchical file browser for navigating beamline proposal archives. It discovers proposals by running `id -nG` and matching OS group names, then lazily loads the directory tree as the user expands nodes.
+The left Browser panel provides a hierarchical file browser for navigating beamline proposal archives. It discovers proposals by running `id -nG` and matching OS group names, then lazily loads the directory tree as the user expands nodes.
 
 The browser layout is set with a one-line `[browser]` pattern. The older `[data_browser]` section is deprecated (see the end of this section); if both are present, `[browser]` is used.
 

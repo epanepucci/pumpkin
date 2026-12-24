@@ -39,9 +39,7 @@ pub struct DozorData {
 }
 
 fn value_range(iter: impl Iterator<Item = f32>) -> (f32, f32) {
-    let (lo, hi) = iter.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| {
-        (lo.min(v), hi.max(v))
-    });
+    let (lo, hi) = iter.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
     // Guard against a flat series.
     if (hi - lo).abs() < 1e-6 { (lo - 1.0, hi + 1.0) } else { (lo, hi) }
 }
@@ -49,14 +47,17 @@ fn value_range(iter: impl Iterator<Item = f32>) -> (f32, f32) {
 impl DozorData {
     fn build(mut raw: Vec<RawFrame>) -> Self {
         raw.sort_by_key(|r| r.number);
-        let frames: Vec<DozorFrame> = raw.iter().map(|r| DozorFrame {
-            number: r.number,
-            score: r.score as f32,
-            spots: r.spots as f32,
-            resolution: r.resolution as f32,
-        }).collect();
-        let score_range      = value_range(frames.iter().map(|f| f.score));
-        let spots_range      = value_range(frames.iter().map(|f| f.spots));
+        let frames: Vec<DozorFrame> = raw
+            .iter()
+            .map(|r| DozorFrame {
+                number: r.number,
+                score: r.score as f32,
+                spots: r.spots as f32,
+                resolution: r.resolution as f32,
+            })
+            .collect();
+        let score_range = value_range(frames.iter().map(|f| f.score));
+        let spots_range = value_range(frames.iter().map(|f| f.spots));
         let resolution_range = value_range(frames.iter().map(|f| f.resolution));
         Self { frames, score_range, spots_range, resolution_range }
     }
@@ -72,14 +73,14 @@ impl DozorData {
 /// Corresponding process layout:
 ///   `…/<date>/process/<protein>/<sample>/xds_<sample>_<run>_*/ControlPyDozor_*/outDataControlPyDozor.json`
 pub fn find_dozor_json(master_path: &Path) -> Option<PathBuf> {
-    let filename   = master_path.file_name()?.to_str()?;
-    let dataset    = filename.strip_suffix("_master.h5")?; // e.g. "AaIspE-F2X-Entry-H1b_3"
+    let filename = master_path.file_name()?.to_str()?;
+    let dataset = filename.strip_suffix("_master.h5")?; // e.g. "AaIspE-F2X-Entry-H1b_3"
 
     let sample_dir = master_path.parent()?;
-    let sample     = sample_dir.file_name()?.to_str()?;    // e.g. "AaIspE-F2X-Entry-H1b"
+    let sample = sample_dir.file_name()?.to_str()?; // e.g. "AaIspE-F2X-Entry-H1b"
 
     let protein_dir = sample_dir.parent()?;
-    let protein     = protein_dir.file_name()?.to_str()?;  // e.g. "AaIspE"
+    let protein = protein_dir.file_name()?.to_str()?; // e.g. "AaIspE"
 
     let raw_dir = protein_dir.parent()?;
     if raw_dir.file_name()?.to_str()? != "raw" {
@@ -93,7 +94,8 @@ pub fn find_dozor_json(master_path: &Path) -> Option<PathBuf> {
 
 fn find_dozor_in(sample_dir: &Path, dataset: &str) -> Option<PathBuf> {
     let xds_prefix = format!("xds_{dataset}_");
-    let mut xds_dirs: Vec<PathBuf> = std::fs::read_dir(sample_dir).ok()?
+    let mut xds_dirs: Vec<PathBuf> = std::fs::read_dir(sample_dir)
+        .ok()?
         .filter_map(|e| e.ok())
         .filter(|e| {
             let n = e.file_name().to_string_lossy().into_owned();
@@ -104,8 +106,9 @@ fn find_dozor_in(sample_dir: &Path, dataset: &str) -> Option<PathBuf> {
     xds_dirs.sort();
 
     for xds_dir in &xds_dirs {
-        let mut dozor_dirs: Vec<PathBuf> = std::fs::read_dir(xds_dir).ok()?.
-            filter_map(|e| e.ok())
+        let mut dozor_dirs: Vec<PathBuf> = std::fs::read_dir(xds_dir)
+            .ok()?
+            .filter_map(|e| e.ok())
             .filter(|e| {
                 let n = e.file_name().to_string_lossy().into_owned();
                 n.starts_with("ControlPyDozor_") && e.file_type().map(|t| t.is_dir()).unwrap_or(false)
@@ -129,100 +132,133 @@ fn find_dozor_in(sample_dir: &Path, dataset: &str) -> Option<PathBuf> {
 pub fn load_dozor(path: &Path) -> Option<DozorData> {
     let text = std::fs::read_to_string(path).ok()?;
     let raw: RawFile = serde_json::from_str(&text).ok()?;
-    if raw.indicators.is_empty() { return None; }
+    if raw.indicators.is_empty() {
+        return None;
+    }
     Some(DozorData::build(raw.indicators))
 }
 
 // ─── Chart rendering ──────────────────────────────────────────────────────────
 
-const SCORE_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 200, 50);  // amber
-const SPOTS_COLOR: egui::Color32 = egui::Color32::from_rgb(80,  200, 255); // cyan
+const SCORE_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 200, 50); // amber
+const SPOTS_COLOR: egui::Color32 = egui::Color32::from_rgb(80, 200, 255); // cyan
 const RESOL_COLOR: egui::Color32 = egui::Color32::from_rgb(100, 210, 100); // green
 
-/// Draw the quality chart inside `rect` using the given `painter`.
-/// `current` is the 0-based frame index currently displayed in the viewport.
-pub fn draw_chart(painter: &egui::Painter, rect: egui::Rect, data: &DozorData, current: usize) {
-    let n = data.frames.len();
-    if n == 0 { return; }
+impl DozorData {
+    // PyDozor normally starts at 1. Accept explicitly zero-based series too.
+    fn base(&self) -> usize {
+        usize::from(self.frames.first().is_some_and(|f| f.number != 0))
+    }
 
-    // Background.
-    painter.rect_filled(rect, 0.0, egui::Color32::from_rgba_unmultiplied(0, 0, 0, 215));
-
-    // Layout: legend row at top, then the plot area.
-    let legend_h = 16.0;
-    let pad      = 4.0;
-    let plot = egui::Rect::from_min_max(
-        egui::pos2(rect.left()  + pad, rect.top()    + legend_h + pad),
-        egui::pos2(rect.right() - pad, rect.bottom() - pad),
-    );
-    if plot.width() < 4.0 || plot.height() < 4.0 { return; }
-
-    let first_number = data.frames.first().map_or(0.0, |f| f.number as f32);
-    let last_number = data.frames.last().map_or(first_number, |f| f.number as f32);
-    let number_span = (last_number - first_number).max(1.0);
-    let x_of = |number: u32| {
-        let t = (number as f32 - first_number) / number_span;
-        plot.left() + t.clamp(0.0, 1.0) * plot.width()
-    };
-    let norm = |v: f32, (lo, hi): (f32, f32)| ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
-    let y_of = |t: f32| plot.bottom() - t * plot.height();
-
-    // Score.
-    draw_polyline(painter, (0..n).map(|i| {
-        egui::pos2(x_of(data.frames[i].number), y_of(norm(data.frames[i].score, data.score_range)))
-    }), SCORE_COLOR);
-
-    // Spots.
-    draw_polyline(painter, (0..n).map(|i| {
-        egui::pos2(x_of(data.frames[i].number), y_of(norm(data.frames[i].spots, data.spots_range)))
-    }), SPOTS_COLOR);
-
-    // Resolution — inverted: lower Å = better = higher on chart.
-    draw_polyline(painter, (0..n).map(|i| {
-        egui::pos2(x_of(data.frames[i].number), y_of(1.0 - norm(data.frames[i].resolution, data.resolution_range)))
-    }), RESOL_COLOR);
-
-    // Current-frame vertical marker.
-    let ci = current.min(n - 1);
-    let cx = x_of(data.frames[ci].number);
-    painter.line_segment(
-        [egui::pos2(cx, rect.top()), egui::pos2(cx, rect.bottom())],
-        egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 130)),
-    );
-
-    // Legend: colored swatch + "Label value" for the current frame.
-    let frame    = &data.frames[ci];
-    let font     = egui::FontId::proportional(11.0);
-    let ly       = rect.top() + 2.0;
-    let items = [
-        (format!("Score {:.1}",   frame.score),        SCORE_COLOR),
-        (format!("Spots {}",      frame.spots as u32),  SPOTS_COLOR),
-        (format!("Res {:.3} Å",   frame.resolution),    RESOL_COLOR),
-    ];
-
-    let mut lx = rect.left() + 6.0;
-    for (text, color) in &items {
-        // Small colored dash.
-        painter.line_segment(
-            [egui::pos2(lx, ly + 5.5), egui::pos2(lx + 10.0, ly + 5.5)],
-            egui::Stroke::new(2.0_f32, *color),
-        );
-        lx += 13.0;
-        // Label text.
-        let used = painter.text(
-            egui::pos2(lx, ly),
-            egui::Align2::LEFT_TOP,
-            text,
-            font.clone(),
-            *color,
-        );
-        lx = used.right() + 12.0;
+    fn sample(&self, index: usize) -> Option<&DozorFrame> {
+        let number = index + self.base();
+        self.frames.binary_search_by_key(&number, |f| f.number as usize).ok().map(|i| &self.frames[i])
     }
 }
 
-fn draw_polyline(painter: &egui::Painter, pts: impl Iterator<Item = egui::Pos2>, color: egui::Color32) {
-    let points: Vec<egui::Pos2> = pts.collect();
-    if points.len() >= 2 {
-        painter.add(egui::Shape::line(points, egui::Stroke::new(1.0_f32, color)));
+fn index_at(axis: egui::Rangef, total: usize, x: f32) -> usize {
+    let t = ((x - axis.min) / axis.span().max(1.)).clamp(0., 1.);
+    (t * total.saturating_sub(1) as f32).round() as usize
+}
+
+/// The plot, navigation and slider all use the full, zero-based HDF5 axis.
+/// Missing quality samples leave gaps instead of shifting later frames.
+pub fn chart(ui: &mut egui::Ui, data: &DozorData, current: usize, total: usize, axis: egui::Rangef) -> Option<usize> {
+    let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, "Dozor quality chart"));
+    if rect.height() < 30. || axis.span() < 2. || total == 0 {
+        return None;
+    }
+    // Visible grip over the panel's native top-edge resize target.
+    let center = rect.center().x;
+    ui.painter().hline(
+        center - 24.0..=center + 24.0,
+        rect.top() - 5.0,
+        egui::Stroke::new(2.0_f32, egui::Color32::GRAY),
+    );
+    let painter = ui.painter_at(rect);
+    let plot = rect.with_min_y(rect.top() + 22.);
+    let x = |i: usize| axis.min + axis.span() * i as f32 / total.saturating_sub(1).max(1) as f32;
+    let y = |v: f32, (lo, hi): (f32, f32)| plot.bottom() - (v - lo) / (hi - lo) * plot.height();
+    let base = data.base();
+    let mut segment: [Vec<egui::Pos2>; 3] = Default::default();
+    let flush = |segment: &mut [Vec<egui::Pos2>; 3]| {
+        for (points, color) in segment.iter_mut().zip([SCORE_COLOR, SPOTS_COLOR, RESOL_COLOR]) {
+            if points.len() == 1 {
+                painter.circle_filled(points[0], 2., color);
+                points.clear();
+            } else if !points.is_empty() {
+                painter.add(egui::Shape::line(std::mem::take(points), egui::Stroke::new(1.0_f32, color)));
+            }
+        }
+    };
+    let mut previous = None;
+    for f in &data.frames {
+        let index = f.number as usize - base;
+        if index >= total {
+            break;
+        }
+        if previous.is_some_and(|prev| prev + 1 != index) {
+            flush(&mut segment);
+        }
+        previous = Some(index);
+        let px = x(index);
+        segment[0].push(egui::pos2(px, y(f.score, data.score_range)));
+        segment[1].push(egui::pos2(px, y(f.spots, data.spots_range)));
+        let (lo, hi) = data.resolution_range;
+        segment[2].push(egui::pos2(px, y(f.resolution, (hi, lo))));
+    }
+    flush(&mut segment);
+    painter.vline(x(current), plot.y_range(), egui::Stroke::new(1.0_f32, egui::Color32::WHITE));
+    let font = egui::FontId::monospace(12.);
+    let mut left = rect.left();
+    let sample = data.sample(current);
+    for (label, color) in [
+        (format!("Frame {current}"), egui::Color32::WHITE),
+        (sample.map_or("Score –".into(), |f| format!("Score {:.1}", f.score)), SCORE_COLOR),
+        (sample.map_or("Spots –".into(), |f| format!("Spots {}", f.spots as u32)), SPOTS_COLOR),
+        (sample.map_or("Resolution –".into(), |f| format!("Resolution {:.3} Å", f.resolution)), RESOL_COLOR),
+    ] {
+        left = painter.text(egui::pos2(left, rect.top()), egui::Align2::LEFT_TOP, label, font.clone(), color).right()
+            + 16.;
+    }
+    let selection = if response.clicked() || response.dragged() {
+        response.interact_pointer_pos().map(|p| index_at(axis, total, p.x))
+    } else {
+        None
+    };
+    if let Some(pos) = response.hover_pos() {
+        let index = index_at(axis, total, pos.x);
+        painter.vline(x(index), plot.y_range(), egui::Stroke::new(1.0_f32, egui::Color32::GRAY));
+        let text = data.sample(index).map_or_else(
+            || format!("Frame {index}\nNo quality data"),
+            |f| {
+                format!(
+                    "Frame {index}  (Dozor {})\nScore {:.1}\nSpots {}\nResolution {:.3} Å",
+                    f.number, f.score, f.spots as u32, f.resolution
+                )
+            },
+        );
+        response.on_hover_cursor(egui::CursorIcon::Crosshair).on_hover_text(text);
+    }
+    selection
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn chart_uses_dataset_indices_including_gaps() {
+        let raw = |number| RawFrame { number, score: 1., spots: 2, resolution: 3. };
+        let data = DozorData::build(vec![raw(4), raw(1)]);
+        assert_eq!(data.sample(0).unwrap().number, 1);
+        assert!(data.sample(1).is_none());
+        assert_eq!(data.sample(3).unwrap().number, 4);
+        let zero = DozorData::build(vec![raw(0), raw(3)]);
+        assert_eq!(zero.sample(3).unwrap().number, 3);
+        let axis = egui::Rangef::new(12., 112.);
+        assert_eq!(index_at(axis, 11, 42.), 3);
+        assert_eq!(index_at(axis, 11, 120.), 10);
+        assert_eq!(index_at(axis, 1, 62.), 0);
     }
 }

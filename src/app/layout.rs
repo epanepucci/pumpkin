@@ -1,13 +1,26 @@
-use super::{FileSeries, MonitorStatus, PumpkinApp};
+use super::{FileSeries, MonitorStatus, PumpkinApp, menus::Dialog, theme};
 use egui::{Button, Color32, Context, ScrollArea, SidePanel, TopBottomPanel, Ui};
 use std::path::PathBuf;
 
 impl PumpkinApp {
-    pub(super) fn show_layout(&mut self, ctx: &Context) -> Option<PathBuf> {
+    pub(super) fn show_layout(&mut self, ctx: &Context) -> (Option<PathBuf>, Option<egui::Painter>) {
         if !self.show_panel {
-            return None;
+            return (None, None);
         }
-        TopBottomPanel::top("toolbar").show(ctx, |ui| self.toolbar(ui));
+        if self.mask_return_view.is_none() {
+            TopBottomPanel::top("toolbar").show(ctx, |ui| {
+                self.menus(ui);
+                self.toolbar(ui);
+            });
+        }
+        let status = TopBottomPanel::bottom("status")
+            .exact_height(24.0)
+            .show(ctx, |ui| ui.painter_at(ui.available_rect_before_wrap()))
+            .inner;
+        if self.mask_return_view.is_some() {
+            self.mask_workspace(ctx);
+            return (None, Some(status));
+        }
         let mut picked = None;
         if self.show_browser
             && let Some(db) = self.data_browser.as_mut()
@@ -20,16 +33,156 @@ impl PumpkinApp {
         }
         if self.show_inspector {
             SidePanel::right("inspector").default_width(260.0).show(ctx, |ui| {
-                TopBottomPanel::bottom("inspector_footer").show_inside(ui, |ui| self.show_panel_footer(ui));
                 ScrollArea::vertical().show(ui, |ui| self.show_inspector_panel(ui));
             });
         }
-        if self.file_series.as_ref().is_some_and(|s| s.len() > 1) {
-            TopBottomPanel::bottom("frames").show(ctx, |ui| self.file_timeline(ui));
+        if self.file_series.as_ref().is_some_and(|s| s.len() > 1 || self.dozor_data.is_some()) {
+            let axis = TopBottomPanel::bottom("frames").show(ctx, |ui| self.file_timeline(ui)).inner;
+            if !self.dozor_collapsed
+                && let (Some(data), Some(series)) = (&self.dozor_data, &self.file_series)
+            {
+                let max_height = (ctx.available_rect().height() * 0.55).max(72.);
+                let selected = TopBottomPanel::bottom("dozor")
+                    .resizable(true)
+                    .default_height(150.)
+                    .height_range(72.0..=max_height)
+                    .frame(egui::Frame::new().fill(theme::CANVAS).inner_margin(egui::Margin {
+                        top: 8,
+                        left: 4,
+                        right: 4,
+                        bottom: 4,
+                    }))
+                    .show(ctx, |ui| crate::dozor::chart(ui, data, self.frame_index, series.len(), axis))
+                    .inner;
+                if let Some(index) = selected
+                    && index / self.hdf5_grouping != self.frame_index / self.hdf5_grouping
+                {
+                    self.do_goto_frame(index);
+                }
+            }
         } else if self.connected && !self.monitor_image_ids.is_empty() && self.file_series.is_none() {
             TopBottomPanel::bottom("history").show(ctx, |ui| self.monitor_timeline(ui));
         }
-        picked
+        (picked, Some(status))
+    }
+
+    pub(super) fn enter_mask_editor(&mut self) {
+        if !self.eiger_tools_enabled || self.mask_return_view.is_some() {
+            return;
+        }
+        self.dialog = None;
+        self.show_goto_frame = false;
+        self.movie_playing = false;
+        self.mask_return_view = Some(self.view.clone());
+        self.mask_editor.reset_to_pan();
+        self.egui_ctx.request_repaint();
+    }
+
+    fn exit_mask_editor(&mut self) {
+        self.mask_editor.reset_to_pan();
+        self.mask_editor.cancel_confirm();
+        self.tools_lock.lock();
+        if let Some(view) = self.mask_return_view.take() {
+            self.view = view;
+        }
+        self.egui_ctx.request_repaint();
+    }
+
+    fn mask_workspace(&mut self, ctx: &Context) {
+        let mut exit = false;
+        TopBottomPanel::top("mask_header")
+            .frame(egui::Frame::new().fill(Color32::from_rgb(52, 38, 29)).inner_margin(8))
+            .show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(theme::ACCENT, egui::RichText::new("PIXEL MASK EDITOR").strong());
+                    if ui.button("Exit editor").on_hover_text("Lock the editor and keep edits in memory").clicked() {
+                        exit = true;
+                    }
+                    if self.connected {
+                        ui.label("Monitor paused");
+                    }
+                    if self.mask_editor.unsaved() {
+                        ui.colored_label(Color32::YELLOW, "Unsaved changes");
+                    }
+                    ui.separator();
+                    ui.monospace(self.mask_editor.source().unwrap_or(&self.dcu_url));
+                });
+                if self.tools_open() {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Fit").clicked() {
+                            self.fit_image();
+                        }
+                        if ui.button("1:1").clicked() && self.last_viewport_rect.is_positive() {
+                            self.view.zoom_to_one(self.last_viewport_rect);
+                        }
+                        self.mask_editor.toolbar(ui);
+                    });
+                }
+            });
+        if exit {
+            self.exit_mask_editor();
+            return;
+        }
+        SidePanel::right("mask_controls").default_width(280.).show(ctx, |ui| {
+            ScrollArea::vertical().show(ui, |ui| {
+                if self.tools_open() {
+                    self.mask_editor.show(ui, &self.dcu_url);
+                    ui.separator();
+                    if ui.button("Lock editor").clicked() {
+                        self.mask_editor.reset_to_pan();
+                        self.mask_editor.cancel_confirm();
+                        self.tools_lock.lock();
+                    }
+                } else {
+                    ui.heading("Unlock detector tools");
+                    self.tools_lock.show(ui);
+                }
+            });
+        });
+    }
+
+    pub(super) fn paint_status(&self, painter: &egui::Painter, frame: &crate::frame::Frame, hover: Option<egui::Pos2>) {
+        let rect = painter.clip_rect();
+        let font = egui::FontId::monospace(12.0);
+        let mut info = String::new();
+        if rect.width() >= 700.0 {
+            if let Some(energy) = frame.metadata.incident_energy {
+                info.push_str(&format!("{:.3} keV    ", energy / 1000.0));
+            }
+            if let Some(distance) = frame.metadata.detector_distance {
+                info.push_str(&format!("{:.1} mm    ", distance * 1000.0));
+            }
+            info.push_str(&format!("{}×{}    ", frame.width, frame.height));
+        }
+        info.push_str(&format!("{:.1}%", self.view.zoom * 100.0));
+        let right = painter.text(
+            rect.right_center(),
+            egui::Align2::RIGHT_CENTER,
+            info,
+            font.clone(),
+            egui::Color32::LIGHT_GRAY,
+        );
+        let text = hover
+            .and_then(|pos| {
+                let p = self.view.screen_to_image(pos, self.last_viewport_rect.min);
+                pixel_readout(frame, p.x, p.y)
+            })
+            .unwrap_or_else(|| {
+                frame
+                    .metadata
+                    .name_pattern
+                    .as_deref()
+                    .and_then(crate::text::display_name)
+                    .unwrap_or("Move over the image to inspect pixels")
+                    .to_owned()
+            });
+        painter.with_clip_rect(rect.with_max_x(right.left() - 10.0)).text(
+            rect.left_center(),
+            egui::Align2::LEFT_CENTER,
+            text,
+            font,
+            theme::ACCENT,
+        );
     }
 
     fn toolbar(&mut self, ui: &mut Ui) {
@@ -39,9 +192,15 @@ impl PumpkinApp {
                 ui.toggle_value(&mut self.show_browser, "Browser");
             }
             ui.toggle_value(&mut self.show_inspector, "Inspector");
+            if self.eiger_tools_enabled {
+                let label = if self.mask_editor.unsaved() { "Mask •" } else { "Mask" };
+                if ui.button(label).on_hover_text("Open the detector pixel mask editor").clicked() {
+                    self.enter_mask_editor();
+                }
+            }
             ui.separator();
             if ui.button("Open…").on_hover_text("Open HDF5 or CBF (Ctrl+O)").clicked() {
-                self.open_hdf5_dialog();
+                self.open_file_dialog();
             }
             ui.add_enabled_ui(self.frame.is_some(), |ui| {
                 if ui.button("Save PNG").clicked() {
@@ -51,10 +210,8 @@ impl PumpkinApp {
                     self.copy_image(ui.ctx());
                 }
                 ui.separator();
-                if ui.button("Fit").clicked()
-                    && let Some(f) = &self.frame
-                {
-                    self.view.fit_to(f.width as f32, f.height as f32, self.last_viewport_rect);
+                if ui.button("Fit").clicked() {
+                    self.fit_image();
                 }
                 if ui.button("1:1").clicked() {
                     self.view.zoom_to_one(self.last_viewport_rect);
@@ -63,11 +220,9 @@ impl PumpkinApp {
                 ui.toggle_value(&mut self.overlays.show_beam_center, "Center").on_hover_text("Beam center");
                 ui.toggle_value(&mut self.overlays.show_projections, "Profiles");
             });
-            if ui.button("Actions…").clicked() {
-                self.show_actions = true;
-            }
-            if ui.button("?").clicked() {
-                self.show_help = true;
+            if ui.available_rect_before_wrap().width() > 310.0 {
+                let space = ui.available_rect_before_wrap().width() - 300.0;
+                ui.add_space(space);
             }
             ui.separator();
             self.monitor_status(ui);
@@ -83,7 +238,7 @@ impl PumpkinApp {
         if !self.connected {
             ui.label(if self.file_series.is_some() { "File" } else { "Disconnected" });
             if ui.button("Connect…").clicked() {
-                self.show_actions = true;
+                self.dialog = Some(Dialog::Connection);
             }
             return;
         }
@@ -114,8 +269,8 @@ impl PumpkinApp {
         }
     }
 
-    fn file_timeline(&mut self, ui: &mut Ui) {
-        let Some(series) = &self.file_series else { return };
+    fn file_timeline(&mut self, ui: &mut Ui) -> egui::Rangef {
+        let series = self.file_series.as_ref().expect("timeline requires an open file");
         let total = series.len();
         let mut grouping = self.hdf5_grouping;
         let mut index = self.frame_index;
@@ -140,10 +295,15 @@ impl PumpkinApp {
                 .add_enabled(!self.connected, Button::new(if self.movie_playing { "Stop" } else { "Play" }))
                 .clicked();
             ui.add(egui::DragValue::new(&mut self.movie_fps).range(0.5..=60.0).speed(0.1).suffix(" fps"));
+            if self.dozor_data.is_some() {
+                let mut visible = !self.dozor_collapsed;
+                if ui.toggle_value(&mut visible, "Dozor").on_hover_text("Show or hide the quality plot").changed() {
+                    self.dozor_collapsed = !visible;
+                }
+            }
         });
-        let mut pos = index / grouping;
-        scrubber(ui, &mut pos, total.div_ceil(grouping));
-        index = pos * grouping;
+        let axis = scrubber(ui, &mut index, total, grouping);
+        index = index / grouping * grouping;
         if index != self.frame_index || grouping != self.hdf5_grouping {
             self.hdf5_grouping = grouping;
             self.frame_index = index;
@@ -152,6 +312,7 @@ impl PumpkinApp {
         if toggle {
             self.toggle_movie();
         }
+        axis
     }
 
     fn monitor_timeline(&mut self, ui: &mut Ui) {
@@ -168,7 +329,7 @@ impl PumpkinApp {
             });
             ui.label(format!("{} images", ids.len()));
         });
-        scrubber(ui, &mut pos, ids.len());
+        scrubber(ui, &mut pos, ids.len(), 1);
         if pos != old {
             let id = ids[pos];
             self.monitor_selected_id = Some(id);
@@ -176,6 +337,21 @@ impl PumpkinApp {
             self.fetch_monitor_frame_on_demand(id);
         }
     }
+}
+
+fn pixel_readout(frame: &crate::frame::Frame, x: f32, y: f32) -> Option<String> {
+    if !(0.0..frame.width as f32).contains(&x) || !(0.0..frame.height as f32).contains(&y) {
+        return None;
+    }
+    let (x, y) = (x as usize, y as usize);
+    let index = y * frame.width as usize + x;
+    let intensity =
+        if frame.is_masked_index(index) { "masked".to_owned() } else { format!("{} counts", frame.pixels[index]) };
+    let mut text = format!("X {x}    Y {y}    {intensity}");
+    if let Some(d) = crate::viewport::pixel_to_resolution(x as f64, y as f64, frame) {
+        text.push_str(&format!("    d {d:.2} Å"));
+    }
+    Some(text)
 }
 
 fn transport(ui: &mut Ui, pos: &mut usize, count: usize) {
@@ -192,9 +368,27 @@ fn transport(ui: &mut Ui, pos: &mut usize, count: usize) {
     }
 }
 
-fn scrubber(ui: &mut Ui, pos: &mut usize, count: usize) {
+fn scrubber(ui: &mut Ui, pos: &mut usize, count: usize, grouping: usize) -> egui::Rangef {
     ui.spacing_mut().slider_width = ui.available_width();
-    ui.add_enabled(count > 1, egui::Slider::new(pos, 0..=count - 1).show_value(false));
+    let before = *pos;
+    let slider = egui::Slider::new(pos, 0..=count - 1)
+        .show_value(false)
+        .smart_aim(false)
+        .handle_shape(egui::style::HandleShape::Circle);
+    let response = ui.add_enabled(count > grouping, slider);
+    // Keyboard stepping should advance an entire group while the pointer
+    // and chart continue to use individual frame positions.
+    if grouping > 1
+        && response.has_focus()
+        && !response.dragged()
+        && *pos > before
+        && ui.input(|i| i.key_pressed(egui::Key::ArrowRight))
+    {
+        *pos = (before + grouping).min(count - 1);
+    }
+    let rect = response.rect;
+    // egui centers a circular handle one radius in from either end.
+    rect.x_range().shrink(rect.height() / 2.5)
 }
 
 #[cfg(test)]
@@ -256,6 +450,114 @@ mod tests {
             }
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn press(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }
+    }
+
+    #[test]
+    fn histogram_drag_switches_to_manual_contrast() {
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        let frame = crate::cbf_loader::decode_cbf(&crate::cbf_loader::tests::make_cbf(2, 1, &[1, 50])).unwrap();
+        app.on_new_frame(std::sync::Arc::new(frame));
+        app.contrast.auto = true;
+        app.auto_region = true;
+        app.contrast.vmin = 0.;
+        app.contrast.vmax = 1000.;
+        let mut run = |events| {
+            let mut rect = egui::Rect::NOTHING;
+            let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    rect = ui.available_rect_before_wrap();
+                    app.histogram(ui);
+                });
+            });
+            rect
+        };
+        let rect = run(vec![]);
+        let a = rect.left_top() + egui::vec2(7., 86.);
+        let b = a + egui::vec2(rect.width() * 0.22, 0.);
+        run(vec![egui::Event::PointerMoved(a), press(a, true)]);
+        run(vec![egui::Event::PointerMoved(b)]);
+        run(vec![press(b, false)]);
+        assert!(!app.contrast.auto && !app.auto_region);
+        assert!(app.contrast.vmin > 1. && app.contrast.vmin < 100.);
+        assert_eq!(app.contrast.vmax, 1000.);
+    }
+
+    #[test]
+    fn chart_can_resize_navigate_and_collapse() {
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        app.file_series = Some(FileSeries::Hdf5("test.h5".into(), 101));
+        app.show_inspector = false;
+        app.dozor_data = Some(crate::dozor::DozorData {
+            frames: vec![crate::dozor::DozorFrame { number: 1, score: 1., spots: 1., resolution: 1. }],
+            score_range: (0., 2.),
+            spots_range: (0., 2.),
+            resolution_range: (0., 2.),
+        });
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut run = |app: &mut PumpkinApp, events| {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200., 800.));
+            let _ = ctx.run(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ctx| {
+                app.update(ctx, &mut frame)
+            });
+            app.last_viewport_rect.bottom()
+        };
+        for _ in 0..3 {
+            run(&mut app, vec![]);
+        }
+        let start = run(&mut app, vec![]);
+        let mid = egui::pos2(600., start + 65.);
+        run(&mut app, vec![egui::Event::PointerMoved(mid), press(mid, true)]);
+        run(&mut app, vec![press(mid, false)]);
+        assert_eq!(app.frame_index, 50);
+        let edge = egui::pos2(400., start);
+        let up = edge - egui::vec2(0., 45.);
+        run(&mut app, vec![egui::Event::PointerMoved(edge)]);
+        run(&mut app, vec![press(edge, true)]);
+        run(&mut app, vec![egui::Event::PointerMoved(up)]);
+        run(&mut app, vec![press(up, false)]);
+        let resized = run(&mut app, vec![]);
+        assert!(resized < start - 30., "{start} -> {resized}");
+        app.dozor_collapsed = true;
+        assert!(run(&mut app, vec![]) > start + 100.);
+        app.dozor_collapsed = false;
+        assert!((run(&mut app, vec![]) - resized).abs() < 1.);
+    }
+
+    #[test]
+    fn editor_preserves_panel_selection_and_restores_view() {
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        app.enter_mask_editor();
+        assert!(app.mask_return_view.is_none());
+        app.eiger_tools_enabled = true;
+        app.show_browser = true;
+        app.show_inspector = false;
+        app.view.zoom = 2.;
+        app.enter_mask_editor();
+        assert!(!app.tools_open());
+        app.view.zoom = 4.;
+        app.exit_mask_editor();
+        assert!(!app.tools_open() && !app.tools_lock.is_unlocked());
+        assert!(app.show_browser && !app.show_inspector);
+        assert_eq!(app.view.zoom, 2.);
+    }
+
+    #[test]
+    fn status_reports_raw_values_and_respects_masks_and_bounds() {
+        let mut frame = crate::cbf_loader::decode_cbf(&crate::cbf_loader::tests::make_cbf(2, 1, &[42, -1])).unwrap();
+        assert!(pixel_readout(&frame, 0.9, 0.4).unwrap().contains("42 counts"));
+        assert!(pixel_readout(&frame, 0.9, 0.4).unwrap().contains("Å"));
+        assert!(pixel_readout(&frame, 1.1, 0.4).unwrap().contains("masked"));
+        assert!(pixel_readout(&frame, -0.1, 0.4).is_none());
+        assert!(pixel_readout(&frame, 2.0, 0.4).is_none());
+        frame.metadata = Default::default();
+        assert!(!pixel_readout(&frame, 0.0, 0.0).unwrap().contains("Å"));
     }
 
     #[test]

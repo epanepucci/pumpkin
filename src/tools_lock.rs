@@ -49,6 +49,7 @@ impl ToolsLock {
     }
 
     pub fn lock(&mut self) {
+        self.input.clear();
         self.unlocked = false;
     }
 

@@ -17,7 +17,7 @@ For installation, building and the full configuration reference see
 7. [Browsing a dataset](#7-browsing-a-dataset)
 8. [Measuring: hover, loupe and line profile](#8-measuring-hover-loupe-and-line-profile)
 9. [Overlays and resolution rings](#9-overlays-and-resolution-rings)
-10. [Dozor quality plot](#10-dozor-quality-plot)
+10. [Dozor quality plot](#10-dozor-quality-plot) and [pixel mask editor](#pixel-mask-editor)
 11. [Saving a PNG](#11-saving-a-png)
 12. [Remote control](#12-remote-control)
 13. [Files Pumpkin keeps](#13-files-pumpkin-keeps)
@@ -49,19 +49,21 @@ The diffraction image occupies the center of the window. The toolbar gives
 quick access to files, zoom, overlays and detector status.
 
 * **Browser** opens the archive on the left when configured.
-* **Inspector** opens metadata, profiles, contrast and optional Eiger Tools
+* **Inspector** opens contrast, overlays, profiles and metadata
   on the right. Both panels can be open at once. Drag their edges to resize.
 * The **timeline** below the image appears for multi-frame datasets and
   detector history.
 * **Tab** hides the toolbar, panels and timeline together. Press it again
   to restore the same panel selection.
 
-Two more windows open on demand:
+The menu bar groups commands by task.
 
-* **Actions…** (toolbar or inspector footer): open a file, save a
-  PNG, connect/disconnect, commands-file settings, overlay settings, zoom speed
-  and line-profile width.
-* **Help (?)**: the keyboard shortcut list. Press **?** to toggle it.
+* **File** opens files, saves PNGs, copies images and sets export options.
+* **View** controls panels, the Dozor chart, zoom and fullscreen.
+* **Image** provides frame selection, contrast, overlays and the pixel tooltip.
+* **Detector** connects to the DCU and controls live monitoring.
+* **Tools** contains line profile settings, the optional pixel mask editor and Preferences.
+* **Help** lists shortcuts, the application version and uptime. Press **?** to open it.
 
 Press **F11** for fullscreen (and again to leave it).
 
@@ -74,7 +76,7 @@ Press **F11** for fullscreen (and again to leave it).
 | **Ctrl+0** | Fit the whole image into the viewport. |
 | **Ctrl+1** | Zoom to 1:1 (one screen pixel per detector pixel). |
 
-The zoom speed of the wheel can be changed in **Actions… → Viewport**.
+The zoom speed of the wheel can be changed in **Tools → Preferences → Viewport**.
 
 When you zoom in far enough (about 15 screen pixels per detector pixel), the
 raw value of each pixel is printed on top of it.
@@ -84,7 +86,7 @@ saturated pixels.
 
 ## 4. Contrast and colour
 
-The **Contrast** section (in *Current dataset*) controls how raw counts map to
+The **Contrast** section (in the *Inspector*) controls how raw counts map to
 colours. The image is mapped linearly between two values:
 
 * **Background**: counts at or below this are shown as the lowest colour.
@@ -95,12 +97,12 @@ click the number next to a slider and type an exact value.
 
 ### Auto contrast
 
-* **Auto**: when ticked, the contrast is recomputed for every new frame. The
+* **Auto on each new frame**: when ticked, the contrast is recomputed for every new frame. The
   sliders are greyed out while it is on. Ticking is the default.
-* **Run**: compute the auto contrast once for the current frame.
-* **Region**: compute it from only the part of the image currently visible.
+* **Full image**: compute the auto contrast once for the current frame.
+* **Visible area**: compute it from only the part of the image currently visible.
   Useful after zooming in on a weak feature.
-* **Auto-region**: recompute the region contrast after every pan or zoom.
+* **Auto after pan or zoom**: recompute the region contrast after every pan or zoom.
 
 Auto contrast looks only at valid pixels (not masked, not saturated, not zero)
 and uses percentiles rather than the maximum, so a few hot pixels don't wash
@@ -111,16 +113,21 @@ out the image.
 * Drag the **Background** and **Foreground** sliders.
 * **Hold F and drag the left mouse button sideways over the image** to change
   Foreground without touching the side panel. Dragging right brightens the
-  image, dragging left darkens it. This switches Auto off. The image does not
+  image, dragging left darkens it. This switches off automatic adjustment on new frames. The image does not
   pan while F is held.
 * **Gamma**: raises the normalised value to a power. 1.0 is linear; larger
   values darken the background and keep bright peaks visible.
 
 ### Histogram
 
-The plot under the sliders shows the distribution of pixel values. The green
-line marks Background and the red line marks Foreground. **Log** switches the
-vertical axis to a logarithmic scale and **Bins** sets the resolution.
+The histogram uses a logarithmic intensity axis so weak signals have more
+room. Hover to read the intensity. Drag the green lower handle to change
+**Background** or the red upper handle to change **Foreground**. Clicking
+the plot moves the nearer handle. Either action switches off both automatic
+contrast options. The sliders and numeric inputs show the same values.
+
+Under **Advanced contrast**, **Log bins** changes the vertical frequency
+scale and **Bins** sets the number of intensity bins.
 
 ### Colormap
 
@@ -132,7 +139,7 @@ Inferno, Rocket and Heat).
 
 ### Force saturation
 
-Tick **Force saturation** and enter a value to treat pixels at or above that
+Open **Advanced contrast**, tick **Force saturation** and enter a value to treat pixels at or above that
 value as saturated (drawn black), instead of the saturation value stored in the
 file or reported by the detector.
 
@@ -145,6 +152,13 @@ There are four ways to load images.
 Press **Ctrl+O** (or **Open…**) and pick the `*_master.h5` file
 of a dataset. The data files must be in the same directory. Opening a file
 disconnects from the live monitor.
+
+You can also pick a numbered data file directly. For example, opening
+`sample_data_0000010.h5` opens `sample_master.h5` in the same directory and
+jumps to the first frame of the selected file. Any number of leading zeros
+is accepted. The master must link to that file, and the preceding linked
+datasets must be readable. Frame numbers remain relative to the full series,
+so you can step backward into the previous file.
 
 Pumpkin remembers the folder of the last file you opened.
 
@@ -171,7 +185,7 @@ by default, with a note of how long ago each was seen. Click one to open it. Ent
 file can't be found on disk are greyed out and struck through. The list is
 remembered between sessions. The limit can be changed with
 `recent_monitored_max` in the `[data_browser]` section of the config file, or
-with **Recent monitored files kept** in the Actions dialog (lowering it drops
+with **Tools → Preferences → Recent scans kept** (lowering it drops
 the oldest entries; the dialog setting is not written back to the config file).
 
 ### Live from the detector
@@ -185,7 +199,7 @@ External tools can tell Pumpkin which file and frame to show; see
 
 ## 6. Live monitoring
 
-In **Actions… → Connection**, enter the **DCU URL** and press **Connect**
+In **Detector → Connection…**, enter the **DCU URL** and press **Connect**
 (or start Pumpkin with `--dcu-url`, or set `auto_connect` in the config).
 Pumpkin polls the DCU and shows the newest frame as it arrives.
 
@@ -240,9 +254,14 @@ to the button (0.5 to 60 frames per second, default 10).
 
 ### Hover read-out
 
-Rest the mouse on the image. A small balloon shows the pixel coordinates, the
-raw value and, if the file contains the beam geometry, the resolution
-(d-spacing in Å) at that position.
+The bottom status bar shows the pixel coordinates and raw counts under the
+pointer. Masked pixels are labelled **masked**. With geometry metadata,
+the bar also shows the d-spacing in Å. Zoom is always shown for a loaded
+image. Wider windows also show image dimensions and any available beam
+energy and detector distance.
+
+Turn off **Image → Pixel tooltip** to read the values in the status bar
+without covering the image.
 
 ### Loupe
 
@@ -257,12 +276,12 @@ the geometry is known, labelled with their d-spacing; the spacing between
 neighbouring peaks is annotated too.
 
 * The profile is summed across a band; set its width in
-  **Actions… → Line profile → Width** (1 to 200 pixels).
+  **Tools → Line profile… → Width** (1 to 200 pixels).
 * Close the window (or press **Esc**) to remove the line.
 
 ## 9. Overlays and resolution rings
 
-Open **Actions… → Overlays** to configure:
+Open **Inspector → Overlays** to configure:
 
 * **Beam center**: a crosshair at the beam position, with colour and line
   width.
@@ -302,10 +321,18 @@ diffuse band around 3.7 Å is water or vitreous ice rather than crystalline ice.
 
 ## 10. Dozor quality plot
 
-If Pumpkin finds a Dozor result for the open dataset, a chart appears along the
-bottom of the viewport with per-frame score, spot count and visible
-resolution. Click a point to jump to that frame. Hover for the numbers. The
-**▼ Dozor / ▲ Dozor** button hides or shows the chart.
+The Dozor chart appears above the timeline when quality data is available.
+Drag its top edge to resize. Toggle **Dozor** on the timeline or **View →
+Dozor chart** to collapse and restore it at the same height.
+
+Hover for the score, spot count and visible resolution. Click or drag across
+the chart to navigate. The chart and slider share the full dataset axis,
+including positions without quality data. With grouping enabled, selecting
+a frame displays its group.
+
+Pumpkin uses zero-based HDF5 indices. Dozor image 1 corresponds to frame 0
+unless the result includes image 0, in which case numbering is already
+zero-based. The tooltip displays both numbers.
 
 Pumpkin looks for the result next to the standard MAX IV processing layout:
 
@@ -316,13 +343,37 @@ Pumpkin looks for the result next to the standard MAX IV processing layout:
 
 If the file isn't in that layout, no chart is shown.
 
+### Pixel mask editor
+
+With a detector URL configured at startup, choose **Mask** or **Tools →
+Pixel mask editor…**. Monitoring pauses and playback stops. Unlock using
+the configured Eiger Tools password. The editor banner identifies the detector
+and shows unsaved changes.
+
+1. Choose **Download from detector**. A matching image can be displayed under
+   the mask. Red pixels belong to the downloaded mask and are protected.
+2. Select **Paint** and choose a brush size and classification. Left-drag
+   to add green pixels. **Erase** removes only your additions. Middle-drag
+   to pan while painting or erasing, or select **Pan** to move with left-drag.
+3. Use **Ctrl+Z** to undo a stroke and **Ctrl+Shift+Z** to redo it.
+4. To apply changes, choose **Upload to detector…** and review the destination
+   and pixel counts before confirming. The upload targets the original detector
+   and affects future collections. Pumpkin backs up the prior mask and verifies
+   the result by reading it back.
+
+**Exit editor** locks the editor and restores the previous view. Unsaved
+edits stay in memory until you discard them or quit Pumpkin. Exiting does
+not upload them. The **Mask** button shows a dot while edits are pending.
+
 ## 11. Saving a PNG
 
-Press **Ctrl+S** (or **Actions… → Save PNG**) to save the current image, with
+Press **Ctrl+S** (or **File → Save PNG**) to save the current image, with
 the current contrast, colormap and overlays, as a PNG in your home directory.
 The file name comes from the dataset name and frame number. Experiment
 metadata (distance, wavelength, pixel size, and so on) is stored in the PNG
-text chunks. The PNG is full detector resolution, independent of zoom.
+text chunks. By default the PNG uses full detector resolution. Use
+**File → Export settings…** to adjust the PNG and clipboard scales separately
+or to limit both to the visible part of the image.
 
 ## 12. Remote control
 
@@ -334,7 +385,7 @@ echo '{"file": "/data/run1_master.h5", "frame": 42}' | nc localhost 8100
 ```
 
 The same JSON can be appended to a **commands file**. Enable it and set its
-path and check interval in **Actions… → Commands file**, or in the config
+path and check interval in **Tools → Preferences → Commands file**, or in the config
 (`commands_file`, `commands_file_enabled`, `commands_file_poll_interval_ms`).
 Both mechanisms open the file if it isn't already open and jump to the frame.
 
@@ -361,7 +412,7 @@ recreates them.
 
 | Key | Action |
 |---|---|
-| **Ctrl+O** | Open an HDF5 master or CBF file |
+| **Ctrl+O** | Open an HDF5 master, data file or CBF file |
 | **Ctrl+G** | Go to a frame number |
 | **Ctrl+S** | Save the current view as PNG |
 | **Ctrl+0** | Fit image to the viewport |
@@ -370,7 +421,8 @@ recreates them.
 | **Ctrl+R** | Show / hide resolution rings |
 | **Ctrl+Q** | Quit |
 | **← / →** | Previous / next frame (mouse over the image) |
-| **Tab** | Hide / show controls |
+| **Tab** | Hide / show controls outside the mask editor |
+| **Ctrl+Z / Ctrl+Shift+Z** | Undo / redo a mask stroke |
 | **F11** | Fullscreen |
 | **?** | Help window |
 | **Esc** | Close the open dialog or window |
@@ -390,13 +442,13 @@ recreates them.
 ## 15. Troubleshooting
 
 **The image is black or flat.**
-Auto contrast may be off. Tick **Auto** and press **Run**, or lower
+Auto contrast may be off. Tick **Auto on each new frame** and press **Full image**, or lower
 **Foreground**. If "Force saturation" is set very low, everything counts as
 saturated and is drawn black.
 
 **No resolution rings, or no resolution in the hover balloon.**
 The beam geometry is missing from the file or the detector. Check the
-*Metadata* list in *Current dataset*.
+*Metadata* list in the *Inspector*.
 
 **HDF5 file fails to open, or frames don't load.**
 EIGER files use bitshuffle compression, which needs the HDF5 bitshuffle
@@ -407,7 +459,7 @@ terminal Pumpkin was started from.
 **Nothing updates in live mode.**
 Zooming or panning pauses updates for a moment. After 10 minutes with no input
 monitoring pauses; move the mouse or press a key. Check the **DCU URL** in
-*Actions… → Connection*.
+*Detector → Connection…*.
 
 **Movie mode / Ctrl+P does nothing.**
 It needs a multi-frame HDF5 or CBF series and does not work while connected to the live
