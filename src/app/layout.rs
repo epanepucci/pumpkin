@@ -289,9 +289,11 @@ impl PumpkinApp {
         let mut grouping = self.hdf5_grouping;
         let mut index = self.frame_index;
         let mut toggle = false;
-        ui.horizontal_wrapped(|ui| {
+        timeline_row(ui, |ui| {
             let mut pos = index / grouping;
-            transport(ui, &mut pos, total.div_ceil(grouping));
+            timeline_group(ui, NAVIGATION, |ui| {
+                transport(ui, &mut pos, total.div_ceil(grouping));
+            });
             index = pos * grouping;
             match series {
                 FileSeries::Cbf(s) => {
@@ -301,23 +303,30 @@ impl PumpkinApp {
                     let end = (index + grouping).min(total) - 1;
                     let text = if grouping == 1 { format!("Frame {index}") } else { format!("Frames {index}–{end}") };
                     ui.label(format!("{text}  /  {total} total")).on_hover_text("Frame indices start at 0");
-                    ui.label("Group");
-                    ui.add(egui::DragValue::new(&mut grouping).range(1..=total).speed(0.1))
-                        .on_hover_text("Sum consecutive frames into one image. Set to 1 to view individual frames.");
+                    timeline_group(ui, GROUPING, |ui| {
+                        ui.label("Group");
+                        ui.add(egui::DragValue::new(&mut grouping).range(1..=total).speed(0.1)).on_hover_text(
+                            "Sum consecutive frames into one image. Set to 1 to view individual frames.",
+                        );
+                    });
                 }
             }
-            jump_control(ui, &mut self.jump_frames, &mut index, total, grouping);
-            toggle = ui
-                .add_enabled(!self.connected, Button::new(if self.movie_playing { "Stop" } else { "Play" }))
-                .on_hover_text(if self.movie_playing {
-                    "Stop playback (Ctrl+P)"
-                } else {
-                    "Play frames at the selected speed (Ctrl+P)"
-                })
-                .on_disabled_hover_text("Disconnect from the detector to play a file")
-                .clicked();
-            ui.add(egui::DragValue::new(&mut self.movie_fps).range(0.5..=60.0).speed(0.1).suffix(" fps"))
-                .on_hover_text("Set playback speed in frames per second");
+            timeline_group(ui, PAGING, |ui| {
+                jump_control(ui, &mut self.jump_frames, &mut index, total, grouping);
+            });
+            timeline_group(ui, PLAYBACK, |ui| {
+                toggle = ui
+                    .add_enabled(!self.connected, Button::new(if self.movie_playing { "Stop" } else { "Play" }))
+                    .on_hover_text(if self.movie_playing {
+                        "Stop playback (Ctrl+P)"
+                    } else {
+                        "Play frames at the selected speed (Ctrl+P)"
+                    })
+                    .on_disabled_hover_text("Disconnect from the detector to play a file")
+                    .clicked();
+                ui.add(egui::DragValue::new(&mut self.movie_fps).range(0.5..=60.0).speed(0.1).suffix(" fps"))
+                    .on_hover_text("Set playback speed in frames per second");
+            });
             if self.dozor_data.is_some() {
                 let mut visible = !self.dozor_collapsed;
                 if ui.toggle_value(&mut visible, "Dozor").on_hover_text("Show or hide the quality plot").changed() {
@@ -343,26 +352,66 @@ impl PumpkinApp {
         let ids = &self.monitor_image_ids;
         let mut pos = ids.iter().position(|id| Some(*id) == self.monitor_selected_id).unwrap_or(ids.len() - 1);
         let old = pos;
-        ui.horizontal_wrapped(|ui| {
-            transport(ui, &mut pos, ids.len());
-            ui.label(format!("Series {}    Image", self.monitor_series_id.unwrap_or_default()));
-            egui::ComboBox::from_id_salt("monitor_id")
-                .selected_text(ids[pos].to_string())
-                .show_ui(ui, |ui| {
-                    for (i, id) in ids.iter().enumerate().rev() {
-                        ui.selectable_value(&mut pos, i, id.to_string());
-                    }
-                })
-                .response
-                .on_hover_text("Select an image by detector ID");
-            ui.label(format!("{} images", ids.len()));
-            jump_control(ui, &mut self.jump_frames, &mut pos, ids.len(), 1);
+        timeline_row(ui, |ui| {
+            timeline_group(ui, NAVIGATION, |ui| {
+                transport(ui, &mut pos, ids.len());
+            });
+            timeline_group(ui, GROUPING, |ui| {
+                ui.label(format!("Series {}    Image", self.monitor_series_id.unwrap_or_default()));
+                egui::ComboBox::from_id_salt("monitor_id")
+                    .selected_text(ids[pos].to_string())
+                    .show_ui(ui, |ui| {
+                        for (i, id) in ids.iter().enumerate().rev() {
+                            ui.selectable_value(&mut pos, i, id.to_string());
+                        }
+                    })
+                    .response
+                    .on_hover_text("Select an image by detector ID");
+                ui.label(format!("{} images", ids.len()));
+            });
+            timeline_group(ui, PAGING, |ui| {
+                jump_control(ui, &mut self.jump_frames, &mut pos, ids.len(), 1);
+            });
         });
         scrubber(ui, &mut pos, ids.len(), 1);
         if pos != old {
             self.select_monitor_image(ids[pos]);
         }
     }
+}
+
+const NAVIGATION: Color32 = Color32::from_rgb(100, 137, 169);
+const GROUPING: Color32 = Color32::from_rgb(88, 146, 133);
+const PAGING: Color32 = Color32::from_rgb(178, 130, 86);
+const PLAYBACK: Color32 = Color32::from_rgb(144, 119, 158);
+
+fn timeline_row(ui: &mut Ui, controls: impl FnOnce(&mut Ui)) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(12., 7.);
+        controls(ui);
+    });
+    ui.add_space(4.);
+}
+
+fn timeline_group(ui: &mut Ui, color: Color32, controls: impl FnOnce(&mut Ui)) {
+    // Use the last measured width so the whole group wraps together.
+    let id = ui.next_auto_id().with("timeline_width");
+    let width = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or_default();
+    let size = egui::vec2(width, ui.spacing().interact_size.y);
+    let rect = ui
+        .allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 6.;
+            controls(ui);
+        })
+        .response
+        .rect;
+    if (rect.width() - width).abs() > 0.5 {
+        ui.data_mut(|d| d.insert_temp(id, rect.width()));
+        if rect.right() > ui.clip_rect().right() {
+            ui.ctx().request_discard("Wrap timeline controls");
+        }
+    }
+    ui.painter().hline(rect.x_range(), rect.bottom() + 3., (1., color));
 }
 
 fn pixel_readout(frame: &crate::frame::Frame, x: f32, y: f32) -> Option<String> {
@@ -689,6 +738,43 @@ mod tests {
         assert!(pixel_readout(&frame, 2.0, 0.4).is_none());
         frame.metadata = Default::default();
         assert!(!pixel_readout(&frame, 0.0, 0.0).unwrap().contains("Å"));
+    }
+
+    #[test]
+    fn timeline_groups_wrap_above_the_scrubber() {
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        app.file_series = Some(FileSeries::Hdf5("test.h5".into(), 3600));
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(380., 240.));
+        let mut lines = Vec::new();
+        let mut bottom = 0.;
+        for _ in 0..3 {
+            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let output = crate::run_test_ui(&ctx, input, |root| {
+                egui::CentralPanel::default().show(root, |ui| {
+                    app.file_timeline(ui);
+                    bottom = ui.min_rect().bottom();
+                });
+            });
+            lines = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::LineSegment { points, stroke }
+                        if [NAVIGATION, GROUPING, PAGING, PLAYBACK].contains(&stroke.color) =>
+                    {
+                        Some(*points)
+                    }
+                    _ => None,
+                })
+                .collect();
+        }
+        assert_eq!(lines.len(), 4);
+        assert!(lines[0][0].y < lines[3][0].y);
+        for [start, end] in lines {
+            assert!(screen.contains(start) && screen.contains(end));
+            assert!(end.y + ctx.global_style().spacing.interact_size.y <= bottom);
+        }
     }
 
     #[test]
