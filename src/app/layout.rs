@@ -741,6 +741,41 @@ mod tests {
     }
 
     #[test]
+    fn f4_wipe_is_temporary_and_leaves_the_frame_intact() {
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        let image = crate::cbf_loader::decode_cbf(&crate::cbf_loader::tests::make_cbf(2, 1, &[1, 50])).unwrap();
+        let image = std::sync::Arc::new(image);
+        app.on_new_frame(image);
+        let image = app.frame.clone().unwrap();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut run = |time, key: Option<egui::Key>| {
+            let mut input = egui::RawInput { time: Some(time), ..Default::default() };
+            if let Some(key) = key {
+                for pressed in [true, false] {
+                    input.events.push(egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: Default::default(),
+                    });
+                }
+            }
+            crate::run_test_ui(&ctx, input, |root| app.ui(root, &mut frame));
+            assert!(std::sync::Arc::ptr_eq(app.frame.as_ref().unwrap(), &image));
+            app.cleaner.is_some()
+        };
+        assert!(run(0., Some(egui::Key::F4)));
+        assert!(run(5., None));
+        assert!(!run(12., None));
+        assert!(run(13., Some(egui::Key::F4)));
+        assert!(!run(14., Some(egui::Key::F4)));
+        assert!(run(15., Some(egui::Key::F4)));
+        assert!(!run(16., Some(egui::Key::Escape)));
+    }
+
+    #[test]
     fn timeline_groups_wrap_above_the_scrubber() {
         let ctx = Context::default();
         let mut app = test_app(&ctx);

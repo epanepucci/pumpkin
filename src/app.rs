@@ -16,6 +16,7 @@ use crate::monitor_prefetch::MonitorPrefetcher;
 use crate::viewport::{self, OverlaySettings, ViewState};
 
 mod histogram;
+mod housekeeping;
 mod inspector;
 mod layout;
 mod menus;
@@ -136,6 +137,7 @@ pub struct PumpkinApp {
     start_time: std::time::Instant,
 
     splash_folder: Option<std::path::PathBuf>,
+    cleaner: Option<housekeeping::Cleaner>,
     splash_texture: Option<egui::TextureHandle>,
     splash_loaded: bool,
 
@@ -290,6 +292,7 @@ impl PumpkinApp {
             visible_only: false,
             start_time: std::time::Instant::now(),
             splash_folder,
+            cleaner: None,
             splash_texture: None,
             splash_loaded: false,
             last_location: Self::load_last_location(),
@@ -419,6 +422,7 @@ impl PumpkinApp {
     }
 
     fn set_series(&mut self, source: Option<FileSeries>, index: usize) {
+        self.cleaner = None;
         if let Some(db) = &mut self.data_browser {
             db.selected = None;
         }
@@ -1771,6 +1775,13 @@ impl eframe::App for PumpkinApp {
             self.overlays.show_projections = !self.overlays.show_projections;
         }
         let editing = self.mask_return_view.is_some();
+        if editing || self.cleaner.is_some() && ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.cleaner = None;
+        } else if ctx.input(|i| i.events.iter().any(|event| matches!(event,
+            egui::Event::Key { key: Key::F4, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none()
+        ))) {
+            self.cleaner = if self.cleaner.is_some() { None } else { housekeeping::Cleaner::new(ctx) };
+        }
         if !editing && ctx.input_mut(|i| i.consume_shortcut(&movie_shortcut)) {
             self.toggle_movie();
         }
@@ -2072,6 +2083,11 @@ impl eframe::App for PumpkinApp {
 
         CentralPanel::default().frame(egui::Frame::new().fill(theme::CANVAS)).show(root, |ui| {
             self.show_viewport(ctx, ui, status.as_ref());
+            if let Some(cleaner) = &self.cleaner
+                && !cleaner.paint(ui, self.last_viewport_rect)
+            {
+                self.cleaner = None;
+            }
         });
     }
 }
