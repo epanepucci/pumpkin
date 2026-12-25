@@ -35,11 +35,13 @@ impl PumpkinApp {
             Dialog::Export => {
                 ui.horizontal(|ui| {
                     ui.label("Save scaling factor:");
-                    ui.add(egui::Slider::new(&mut self.save_scale, 10..=100).step_by(10.0).suffix("%"));
+                    ui.add(egui::Slider::new(&mut self.save_scale, 10..=100).step_by(10.0).suffix("%"))
+                        .on_hover_text("Set the PNG dimensions as a percentage of the original size");
                 });
                 ui.horizontal(|ui| {
                     ui.label("Copy scaling factor:");
-                    ui.add(egui::Slider::new(&mut self.copy_scale, 10..=100).step_by(10.0).suffix("%"));
+                    ui.add(egui::Slider::new(&mut self.copy_scale, 10..=100).step_by(10.0).suffix("%"))
+                        .on_hover_text("Set the clipboard image dimensions as a percentage of the original size");
                 });
                 ui.checkbox(&mut self.visible_only, "Only visible pixels")
                     .on_hover_text("Save/copy just the part of the image shown in the viewport");
@@ -47,13 +49,24 @@ impl PumpkinApp {
             Dialog::Connection => {
                 ui.horizontal(|ui| {
                     ui.label("DCU URL:");
-                    ui.add_enabled(!self.connected, egui::TextEdit::singleline(&mut self.dcu_url));
+                    ui.add_enabled(!self.connected, egui::TextEdit::singleline(&mut self.dcu_url))
+                        .on_disabled_hover_text("Disconnect before changing the address")
+                        .on_hover_text("Base URL of the detector control unit");
                 });
                 if self.connected {
-                    if ui.button("Disconnect").clicked() {
+                    if ui
+                        .button("Disconnect")
+                        .on_hover_text("Stop monitoring and disconnect from the detector")
+                        .clicked()
+                    {
                         self.disconnect();
                     }
-                } else if ui.add_enabled(!self.dcu_url.trim().is_empty(), Button::new("Connect")).clicked() {
+                } else if ui
+                    .add_enabled(!self.dcu_url.trim().is_empty(), Button::new("Connect"))
+                    .on_disabled_hover_text("Enter the detector URL first")
+                    .on_hover_text("Start monitoring the detector at this address")
+                    .clicked()
+                {
                     self.connect();
                     self.dialog = None;
                 }
@@ -62,10 +75,12 @@ impl PumpkinApp {
                 ui.heading("Viewport");
                 egui::Grid::new("viewport_grid").num_columns(2).show(ui, |ui| {
                     ui.label("Zoom speed");
-                    ui.add(egui::Slider::new(&mut self.zoom_speed, 0.001..=0.1).step_by(0.001).fixed_decimals(3));
+                    ui.add(egui::Slider::new(&mut self.zoom_speed, 0.001..=0.1).step_by(0.001).fixed_decimals(3))
+                        .on_hover_text("Higher values zoom faster with the mouse wheel");
                     ui.end_row();
                 });
-                ui.checkbox(&mut self.show_tooltip, "Show pixel tooltip");
+                ui.checkbox(&mut self.show_tooltip, "Show pixel tooltip")
+                    .on_hover_text("Show pixel coordinates and intensity under the pointer");
                 if let Some(db) = self.data_browser.as_mut() {
                     let mut max = db.recent_max();
                     ui.horizontal(|ui| {
@@ -85,20 +100,28 @@ impl PumpkinApp {
                 ui.separator();
                 ui.heading("Commands file");
                 let mut enabled = self.commands_file_enabled;
-                if ui.checkbox(&mut enabled, "Enabled").changed() {
+                if ui
+                    .checkbox(&mut enabled, "Enabled")
+                    .on_hover_text("Watch the commands file for new image requests")
+                    .changed()
+                {
                     self.set_commands_file_enabled(enabled);
                 }
                 egui::Grid::new("commands_file_grid").num_columns(2).show(ui, |ui| {
                     ui.label("Path");
-                    let path_resp = ui.text_edit_singleline(&mut self.commands_file_path);
+                    let path_resp = ui
+                        .text_edit_singleline(&mut self.commands_file_path)
+                        .on_hover_text("Path to the file that receives JSON commands");
                     ui.end_row();
                     ui.label("Interval");
-                    let interval_resp = ui.add(
-                        egui::DragValue::new(&mut self.commands_file_poll_interval_ms)
-                            .speed(50.0)
-                            .range(50..=60_000)
-                            .suffix(" ms"),
-                    );
+                    let interval_resp = ui
+                        .add(
+                            egui::DragValue::new(&mut self.commands_file_poll_interval_ms)
+                                .speed(50.0)
+                                .range(50..=60_000)
+                                .suffix(" ms"),
+                        )
+                        .on_hover_text("Time between checks for new commands");
                     ui.end_row();
                     if (path_resp.lost_focus() || interval_resp.changed()) && self.commands_file_enabled {
                         self.restart_commands_file_watcher();
@@ -109,7 +132,8 @@ impl PumpkinApp {
                 ui.label("Right-drag on the image to measure a line.");
                 egui::Grid::new("line_profile_grid").num_columns(2).show(ui, |ui| {
                     ui.label("Width");
-                    ui.add(egui::DragValue::new(&mut self.line_profile_width).range(1u32..=200).suffix(" px"));
+                    ui.add(egui::DragValue::new(&mut self.line_profile_width).range(1u32..=200).suffix(" px"))
+                        .on_hover_text("Width of the strip sampled along the measurement line");
                     ui.end_row();
                 });
             }
@@ -139,12 +163,18 @@ impl PumpkinApp {
             });
             ui.menu_button("View", |ui| {
                 if self.data_browser.is_some() {
-                    ui.checkbox(&mut self.show_browser, "Data browser");
+                    ui.checkbox(&mut self.show_browser, "Data browser")
+                        .on_hover_text("Browse datasets, recent scans and bookmarks");
                 }
-                ui.checkbox(&mut self.show_inspector, "Inspector");
+                ui.checkbox(&mut self.show_inspector, "Inspector")
+                    .on_hover_text("Show or hide contrast, overlays and metadata");
                 if self.dozor_data.is_some() {
                     let mut visible = !self.dozor_collapsed;
-                    if ui.checkbox(&mut visible, "Dozor chart").changed() {
+                    if ui
+                        .checkbox(&mut visible, "Dozor chart")
+                        .on_hover_text("Show the diffraction quality score for each frame")
+                        .changed()
+                    {
                         self.dozor_collapsed = !visible;
                     }
                 }
@@ -174,10 +204,13 @@ impl PumpkinApp {
                 if item(ui, "Adjust visible area", "", image) {
                     self.adjust_contrast(true);
                 }
-                ui.checkbox(&mut self.contrast.auto, "Auto on each new frame");
+                ui.checkbox(&mut self.contrast.auto, "Auto on each new frame")
+                    .on_hover_text("Recalculate contrast whenever a new frame loads");
                 ui.menu_button("Overlays", |ui| self.overlay_settings(ui));
-                ui.checkbox(&mut self.overlays.show_projections, "Intensity profiles");
-                ui.checkbox(&mut self.show_tooltip, "Pixel tooltip");
+                ui.checkbox(&mut self.overlays.show_projections, "Intensity profiles")
+                    .on_hover_text("Plot row and column intensities for the visible area (Ctrl+I)");
+                ui.checkbox(&mut self.show_tooltip, "Pixel tooltip")
+                    .on_hover_text("Show pixel coordinates and intensity under the pointer");
             });
             ui.menu_button("Detector", |ui| {
                 if item(ui, "Connection…", "", true) {

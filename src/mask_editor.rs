@@ -335,9 +335,9 @@ impl MaskEditor {
         let Some(s) = &mut self.session else { return };
         let idle = self.busy.is_none() && self.confirm.is_none();
         ui.add_enabled_ui(idle, |ui| {
-            ui.selectable_value(&mut self.brush, Brush::Pan, "Pan");
-            ui.selectable_value(&mut self.brush, Brush::Paint, "Paint");
-            ui.selectable_value(&mut self.brush, Brush::Erase, "Erase");
+            ui.selectable_value(&mut self.brush, Brush::Pan, "Pan").on_hover_text("Drag to move the image without editing the mask");
+            ui.selectable_value(&mut self.brush, Brush::Paint, "Paint").on_hover_text("Drag to mask pixels with the selected class");
+            ui.selectable_value(&mut self.brush, Brush::Erase, "Erase").on_hover_text("Remove your additions while preserving the original detector mask");
             ui.separator();
             if ui.add_enabled(!s.undo.is_empty(), egui::Button::new("Undo")).on_hover_text("Ctrl+Z").clicked() {
                 s.undo();
@@ -379,7 +379,7 @@ impl MaskEditor {
             ui.separator();
             ui.heading("Brush");
             ui.add_enabled_ui(idle, |ui| {
-                ui.add(egui::Slider::new(&mut self.brush_size, 1..=MAX_BRUSH).logarithmic(true).text("Brush (px)"));
+                ui.add(egui::Slider::new(&mut self.brush_size, 1..=MAX_BRUSH).logarithmic(true).text("Brush (px)")).on_hover_text("Set the brush size in detector pixels");
                 egui::ComboBox::from_label("Mark as")
                     .selected_text(CLASSES[self.class].1)
                     .show_ui(ui, |ui| {

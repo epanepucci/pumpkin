@@ -566,7 +566,7 @@ fn filter_bar(ui: &mut egui::Ui, value: &mut String, hint: &str) {
             egui::TextEdit::singleline(value)
                 .hint_text(hint)
                 .font(egui::TextStyle::Small),
-        );
+        ).on_hover_text("Type part of a name to filter this list. Matching ignores case.");
         if !value.is_empty() && ui.button("🗙").on_hover_text("Clear filter").clicked() {
             value.clear();
         }

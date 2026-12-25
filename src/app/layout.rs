@@ -109,10 +109,12 @@ impl PumpkinApp {
                 });
                 if self.tools_open() {
                     ui.horizontal_wrapped(|ui| {
-                        if ui.button("Fit").clicked() {
+                        if ui.button("Fit").on_hover_text("Fit the whole image in the viewport (Ctrl+0)").clicked() {
                             self.fit_image();
                         }
-                        if ui.button("1:1").clicked() && self.last_viewport_rect.is_positive() {
+                        if ui.button("1:1").on_hover_text("Show one detector pixel per screen pixel (Ctrl+1)").clicked()
+                            && self.last_viewport_rect.is_positive()
+                        {
                             self.view.zoom_to_one(self.last_viewport_rect);
                         }
                         self.mask_editor.toolbar(ui);
@@ -129,7 +131,11 @@ impl PumpkinApp {
                 if self.tools_open() {
                     self.mask_editor.show(ui, &self.dcu_url);
                     ui.separator();
-                    if ui.button("Lock editor").clicked() {
+                    if ui
+                        .button("Lock editor")
+                        .on_hover_text("Require the password again before editing the mask")
+                        .clicked()
+                    {
                         self.mask_editor.reset_to_pan();
                         self.mask_editor.cancel_confirm();
                         self.tools_lock.lock();
@@ -190,9 +196,11 @@ impl PumpkinApp {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().interact_size.y = 25.0;
             if self.data_browser.is_some() {
-                ui.toggle_value(&mut self.show_browser, "Browser");
+                ui.toggle_value(&mut self.show_browser, "Browser")
+                    .on_hover_text("Browse datasets, recent scans and bookmarks");
             }
-            ui.toggle_value(&mut self.show_inspector, "Inspector");
+            ui.toggle_value(&mut self.show_inspector, "Inspector")
+                .on_hover_text("Show or hide contrast, overlays and metadata");
             if self.eiger_tools_enabled {
                 let label = if self.mask_editor.unsaved() { "Mask •" } else { "Mask" };
                 if ui.button(label).on_hover_text("Open the detector pixel mask editor").clicked() {
@@ -204,23 +212,28 @@ impl PumpkinApp {
                 self.open_file_dialog();
             }
             ui.add_enabled_ui(self.frame.is_some(), |ui| {
-                if ui.button("Save PNG").clicked() {
+                if ui.button("Save PNG").on_hover_text("Save a PNG in your home directory (Ctrl+S)").clicked() {
                     self.save_png();
                 }
-                if ui.button("Copy").clicked() {
+                if ui.button("Copy").on_hover_text("Copy the rendered image to the clipboard (Ctrl+C)").clicked() {
                     self.copy_image(ui.ctx());
                 }
                 ui.separator();
-                if ui.button("Fit").clicked() {
+                if ui.button("Fit").on_hover_text("Fit the whole image in the viewport (Ctrl+0)").clicked() {
                     self.fit_image();
                 }
-                if ui.button("1:1").clicked() {
+                if ui.button("1:1").on_hover_text("Show one detector pixel per screen pixel (Ctrl+1)").clicked() {
                     self.view.zoom_to_one(self.last_viewport_rect);
                 }
-                ui.toggle_value(&mut self.overlays.show_resolution_rings, "Rings");
-                ui.toggle_value(&mut self.overlays.show_beam_center, "Center").on_hover_text("Beam center");
-                ui.toggle_value(&mut self.overlays.show_projections, "Profiles");
-            });
+                ui.toggle_value(&mut self.overlays.show_resolution_rings, "Rings")
+                    .on_hover_text("Show resolution rings around the beam center");
+                ui.toggle_value(&mut self.overlays.show_beam_center, "Center")
+                    .on_hover_text("Mark the beam center with a crosshair");
+                ui.toggle_value(&mut self.overlays.show_projections, "Profiles")
+                    .on_hover_text("Plot row and column intensities for the visible area (Ctrl+I)");
+            })
+            .response
+            .on_disabled_hover_text("Load an image to use these controls");
             if ui.available_rect_before_wrap().width() > 310.0 {
                 let space = ui.available_rect_before_wrap().width() - 300.0;
                 ui.add_space(space);
@@ -238,7 +251,7 @@ impl PumpkinApp {
     fn monitor_status(&mut self, ui: &mut Ui) {
         if !self.connected {
             ui.label(if self.file_series.is_some() { "File" } else { "Disconnected" });
-            if ui.button("Connect…").clicked() {
+            if ui.button("Connect…").on_hover_text("Enter the detector address to start monitoring").clicked() {
                 self.dialog = Some(Dialog::Connection);
             }
             return;
@@ -259,13 +272,13 @@ impl PumpkinApp {
         };
         ui.colored_label(color, label).on_hover_text(&self.dcu_url);
         if self.on_demand_active || self.monitor_hold || self.interaction_paused() {
-            if ui.button("Go live").clicked() {
+            if ui.button("Go live").on_hover_text("Resume monitoring the latest detector image").clicked() {
                 self.stop_movie_and_resume_monitoring();
             }
-        } else if ui.button("Pause").clicked() {
+        } else if ui.button("Pause").on_hover_text("Hold this image and stop polling the detector").clicked() {
             self.monitor_hold = true;
         }
-        if ui.button("Disconnect").clicked() {
+        if ui.button("Disconnect").on_hover_text("Stop monitoring and disconnect from the detector").clicked() {
             self.disconnect();
         }
     }
@@ -289,14 +302,22 @@ impl PumpkinApp {
                     let text = if grouping == 1 { format!("Frame {index}") } else { format!("Frames {index}–{end}") };
                     ui.label(format!("{text}  /  {total} total")).on_hover_text("Frame indices start at 0");
                     ui.label("Group");
-                    ui.add(egui::DragValue::new(&mut grouping).range(1..=total).speed(0.1));
+                    ui.add(egui::DragValue::new(&mut grouping).range(1..=total).speed(0.1))
+                        .on_hover_text("Sum consecutive frames into one image. Set to 1 to view individual frames.");
                 }
             }
             jump_control(ui, &mut self.jump_frames, &mut index, total, grouping);
             toggle = ui
                 .add_enabled(!self.connected, Button::new(if self.movie_playing { "Stop" } else { "Play" }))
+                .on_hover_text(if self.movie_playing {
+                    "Stop playback (Ctrl+P)"
+                } else {
+                    "Play frames at the selected speed (Ctrl+P)"
+                })
+                .on_disabled_hover_text("Disconnect from the detector to play a file")
                 .clicked();
-            ui.add(egui::DragValue::new(&mut self.movie_fps).range(0.5..=60.0).speed(0.1).suffix(" fps"));
+            ui.add(egui::DragValue::new(&mut self.movie_fps).range(0.5..=60.0).speed(0.1).suffix(" fps"))
+                .on_hover_text("Set playback speed in frames per second");
             if self.dozor_data.is_some() {
                 let mut visible = !self.dozor_collapsed;
                 if ui.toggle_value(&mut visible, "Dozor").on_hover_text("Show or hide the quality plot").changed() {
@@ -325,11 +346,15 @@ impl PumpkinApp {
         ui.horizontal_wrapped(|ui| {
             transport(ui, &mut pos, ids.len());
             ui.label(format!("Series {}    Image", self.monitor_series_id.unwrap_or_default()));
-            egui::ComboBox::from_id_salt("monitor_id").selected_text(ids[pos].to_string()).show_ui(ui, |ui| {
-                for (i, id) in ids.iter().enumerate().rev() {
-                    ui.selectable_value(&mut pos, i, id.to_string());
-                }
-            });
+            egui::ComboBox::from_id_salt("monitor_id")
+                .selected_text(ids[pos].to_string())
+                .show_ui(ui, |ui| {
+                    for (i, id) in ids.iter().enumerate().rev() {
+                        ui.selectable_value(&mut pos, i, id.to_string());
+                    }
+                })
+                .response
+                .on_hover_text("Select an image by detector ID");
             ui.label(format!("{} images", ids.len()));
             jump_control(ui, &mut self.jump_frames, &mut pos, ids.len(), 1);
         });
@@ -366,13 +391,23 @@ pub(super) fn page_target(current: usize, total: usize, group: usize, jump: usiz
 fn jump_control(ui: &mut Ui, frames: &mut usize, pos: &mut usize, total: usize, group: usize) {
     ui.label("Jump");
     let back = page_target(*pos, total, group, *frames, false);
-    if ui.add_enabled(*pos != back, Button::new("◀◀")).on_hover_text("Jump back (Page Up)").clicked() {
+    if ui
+        .add_enabled(*pos != back, Button::new("◀◀"))
+        .on_hover_text("Jump back (Page Up)")
+        .on_disabled_hover_text("Already at the first image")
+        .clicked()
+    {
         *pos = back;
     }
     ui.add(egui::DragValue::new(frames).range(1..=usize::MAX).speed(0.25))
-        .on_hover_text("Click to type a frame count or drag to adjust.");
+        .on_hover_text("Frames per jump (Page Up or Page Down). Click to type or drag to adjust.");
     let next = page_target(*pos, total, group, *frames, true);
-    if ui.add_enabled(*pos != next, Button::new("▶▶")).on_hover_text("Jump forward (Page Down)").clicked() {
+    if ui
+        .add_enabled(*pos != next, Button::new("▶▶"))
+        .on_hover_text("Jump forward (Page Down)")
+        .on_disabled_hover_text("Already at the last image")
+        .clicked()
+    {
         *pos = next;
     }
 }
@@ -385,7 +420,16 @@ fn transport(ui: &mut Ui, pos: &mut usize, count: usize) {
         ("▶", (*pos + 1).min(last), "Next"),
         ("▶|", last, "Last"),
     ] {
-        if ui.add_enabled(*pos != target, Button::new(label)).on_hover_text(hint).clicked() {
+        if ui
+            .add_enabled(*pos != target, Button::new(label))
+            .on_hover_text(hint)
+            .on_disabled_hover_text(if target == 0 {
+                "Already at the first image"
+            } else {
+                "Already at the last image"
+            })
+            .clicked()
+        {
             *pos = target;
         }
     }
@@ -398,7 +442,7 @@ fn scrubber(ui: &mut Ui, pos: &mut usize, count: usize, grouping: usize) -> egui
         .show_value(false)
         .smart_aim(false)
         .handle_shape(egui::style::HandleShape::Circle);
-    let response = ui.add_enabled(count > grouping, slider);
+    let response = ui.add_enabled(count > grouping, slider).on_hover_text("Click or drag to browse images");
     // Keyboard stepping should advance an entire group while the pointer
     // and chart continue to use individual frame positions.
     if grouping > 1

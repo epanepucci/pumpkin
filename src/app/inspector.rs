@@ -10,14 +10,25 @@ impl PumpkinApp {
         self.histogram(ui);
         ui.horizontal_wrapped(|ui| {
             ui.label("Apply once");
-            if ui.add_enabled(self.frame.is_some(), egui::Button::new("Full image")).clicked() {
+            if ui
+                .add_enabled(self.frame.is_some(), egui::Button::new("Full image"))
+                .on_disabled_hover_text("Load an image to adjust contrast")
+                .on_hover_text("Set contrast once using all pixels in the image")
+                .clicked()
+            {
                 self.adjust_contrast(false);
             }
-            if ui.add_enabled(self.frame.is_some(), egui::Button::new("Visible area")).clicked() {
+            if ui
+                .add_enabled(self.frame.is_some(), egui::Button::new("Visible area"))
+                .on_disabled_hover_text("Load an image to adjust contrast")
+                .on_hover_text("Set contrast once using only the visible area")
+                .clicked()
+            {
                 self.adjust_contrast(true);
             }
         });
-        ui.checkbox(&mut self.contrast.auto, "Auto on each new frame");
+        ui.checkbox(&mut self.contrast.auto, "Auto on each new frame")
+            .on_hover_text("Recalculate contrast whenever a new frame loads");
         ui.checkbox(&mut self.auto_region, "Auto after pan or zoom")
             .on_hover_text("Use the visible area after navigating the image");
         ui.add_space(4.0);
@@ -31,6 +42,7 @@ impl PumpkinApp {
                 .fixed_decimals(1)
                 .text("Background"),
         )
+        .on_disabled_hover_text("Turn off Auto on each new frame to adjust contrast manually")
         .on_hover_text("Pixel value mapped to the darkest colour (black point)");
         ui.add_enabled(
             !self.contrast.auto,
@@ -40,6 +52,7 @@ impl PumpkinApp {
                 .fixed_decimals(1)
                 .text("Foreground"),
         )
+        .on_disabled_hover_text("Turn off Auto on each new frame to adjust contrast manually")
         .on_hover_text("Pixel value mapped to the brightest colour (white point); capped by the saturation threshold");
         ui.add(egui::Slider::new(&mut self.contrast.gamma_correction, 1.0..=10.0).step_by(0.1).text("Gamma"))
             .on_hover_text("Gamma correction applied after the colormap");
@@ -84,8 +97,10 @@ impl PumpkinApp {
         ui.collapsing("Intensity profiles", |ui| {
             ui.checkbox(&mut self.overlays.show_projections, "Show profiles")
                 .on_hover_text("Plot column and row intensities for the visible region (Ctrl+I)");
-            ui.checkbox(&mut self.overlays.projections_log, "Logarithmic scale");
-            ui.checkbox(&mut self.overlays.projections_mean, "Show mean instead of sum");
+            ui.checkbox(&mut self.overlays.projections_log, "Logarithmic scale")
+                .on_hover_text("Make weak peaks easier to see alongside strong peaks");
+            ui.checkbox(&mut self.overlays.projections_mean, "Show mean instead of sum")
+                .on_hover_text("Average the visible intensities in each row and column");
         });
         self.metadata_section(ui);
     }
@@ -112,6 +127,7 @@ impl PumpkinApp {
                     self.saturation_override_enabled,
                     egui::DragValue::new(&mut self.saturation_override_value).range(1..=u16::MAX),
                 )
+                .on_disabled_hover_text("Enable Force saturation to set a custom threshold")
                 .on_hover_text("Saturation threshold (counts); pixels at or above this render as black");
                 (self.saturation_override_enabled, self.saturation_override_value) != before
             })
@@ -156,7 +172,10 @@ impl PumpkinApp {
         let mut toggle = false;
         let mut header = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
             .show_header(ui, |ui| {
-                toggle = ui.add(egui::Button::new("Metadata").frame(false)).clicked();
+                toggle = ui
+                    .add(egui::Button::new("Metadata").frame(false))
+                    .on_hover_text("Show or hide dataset and detector details")
+                    .clicked();
                 ui.add_enabled_ui(self.frame.is_some(), |ui| {
                     let plain = copy_icon(ui, false).clicked();
                     let json = copy_icon(ui, true).clicked();
@@ -382,20 +401,20 @@ fn overlay_group(
     font_scale: Option<&mut f32>,
 ) {
     let group = egui::Frame::new().inner_margin(egui::Margin { left: 11, ..Default::default() }).show(ui, |ui| {
-        ui.checkbox(visible, egui::RichText::new(title).strong());
+        ui.checkbox(visible, egui::RichText::new(title).strong()).on_hover_text(format!("Show or hide {title}"));
         let indent = ui.spacing().icon_width + ui.spacing().icon_spacing;
         egui::Frame::new().inner_margin(egui::Margin { left: indent as i8, ..Default::default() }).show(ui, |ui| {
             ui.spacing_mut().slider_width = (ui.available_width() - 120.0).clamp(54.0, 100.0);
             egui::Grid::new(title).num_columns(2).min_col_width(62.0).show(ui, |ui| {
                 ui.label("Color");
-                ui.color_edit_button_srgba(color);
+                ui.color_edit_button_srgba(color).on_hover_text(format!("Change the color of {title}"));
                 ui.end_row();
                 ui.label("Width");
-                ui.add(egui::Slider::new(width, 0.5..=5.0));
+                ui.add(egui::Slider::new(width, 0.5..=5.0)).on_hover_text(format!("Adjust line thickness for {title}"));
                 ui.end_row();
                 if let Some(scale) = font_scale {
                     ui.label("Font scale");
-                    ui.add(egui::Slider::new(scale, 0.5..=3.0));
+                    ui.add(egui::Slider::new(scale, 0.5..=3.0)).on_hover_text("Resize resolution labels");
                     ui.end_row();
                 }
             });

@@ -599,7 +599,7 @@ impl PumpkinApp {
             .show(ctx, |ui| {
                 ui.label(if matches!(self.file_series, Some(FileSeries::Cbf(_))) { "CBF image number:" } else { "Frame index (from 0):" });
 
-                let response = ui.text_edit_singleline(&mut self.goto_frame_input);
+                let response = ui.text_edit_singleline(&mut self.goto_frame_input).on_hover_text("Press Enter to jump to this image or Escape to cancel");
 
                 if self.goto_frame_needs_focus {
                     response.request_focus();
