@@ -1353,7 +1353,7 @@ impl PumpkinApp {
                 );
             }
         }
-        if let Some(cleaner) = &self.cleaner && cleaner.is_spot_cleaning() {
+        if let Some(cleaner) = &self.cleaner && cleaner.uses_spots() {
             if cleaner.paint_spots(ui, texture_id, image_screen_rect, self) {
                 return;
             }

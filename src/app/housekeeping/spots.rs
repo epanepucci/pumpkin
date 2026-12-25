@@ -3,6 +3,8 @@ use crate::{frame::Frame, viewport::ViewState};
 use egui::{Color32, Painter, Pos2, Rect, Stroke, TextureId, Ui, pos2, vec2};
 use std::f32::consts::TAU;
 
+mod fishing;
+
 const SCRUB: f32 = 1.35;
 const EXIT: f32 = 2.2;
 
@@ -15,8 +17,13 @@ struct Visit {
     arrival: f32,
 }
 
+enum Scene {
+    Stage(Vec<Visit>),
+    Fishing(Vec<Spot>),
+}
+
 pub(super) struct Routine {
-    visits: Vec<Visit>,
+    scene: Scene,
     viewport: Rect,
     image: Rect,
     generation: u64,
@@ -186,7 +193,7 @@ fn draw_stage(p: &Painter, deck: Pos2, top: f32, s: f32) {
 }
 
 impl Routine {
-    pub(super) fn find(app: &PumpkinApp) -> Option<Self> {
+    pub(super) fn find(app: &PumpkinApp, fishing: bool) -> Option<Self> {
         let frame = app.frame.as_ref()?;
         let viewport = app.last_viewport_rect;
         if !viewport.is_positive() || app.movie_playing {
@@ -199,7 +206,11 @@ impl Routine {
         let targets =
             targets(frame, &app.view, viewport, app.contrast.vmin + 0.7 * (app.contrast.vmax - app.contrast.vmin));
         (!targets.is_empty()).then(|| Self {
-            visits: route(targets, viewport),
+            scene: if fishing {
+                Scene::Fishing(fishing::choose(targets, viewport))
+            } else {
+                Scene::Stage(route(targets, viewport))
+            },
             viewport,
             image,
             generation: app.frame_generation,
@@ -216,23 +227,38 @@ impl Routine {
         t: f32,
     ) -> bool {
         let rect = self.viewport;
-        let end = self.visits.last().unwrap().arrival + SCRUB;
-        if t >= end + EXIT + 0.8
-            || rect != app.last_viewport_rect
-            || image != self.image
-            || self.generation != app.frame_generation
-        {
+        if rect != app.last_viewport_rect || image != self.image || self.generation != app.frame_generation {
+            return false;
+        }
+        let duration = match &self.scene {
+            Scene::Stage(visits) => visits.last().unwrap().arrival + SCRUB + EXIT + 0.8,
+            Scene::Fishing(spots) => fishing::duration(spots.len()),
+        };
+        if t >= duration {
             return false;
         }
         ui.ctx().request_repaint();
         let p = ui.painter_at(rect);
+        let draw_image = |image| {
+            p.rect_filled(rect, 0., theme::CANVAS);
+            p.image(texture, image, Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)), Color32::WHITE);
+        };
+        let visits = match &self.scene {
+            Scene::Fishing(spots) => {
+                draw_image(image);
+                fishing::paint(actor, &p, spots, texture, app.view.zoom, t);
+                return true;
+            }
+            Scene::Stage(visits) => visits,
+        };
+        let end = visits.last().unwrap().arrival + SCRUB;
         let s = scale(rect);
         let top = rect.top() - 0.05 * s;
-        let index = self.visits.partition_point(|v| v.start <= t).saturating_sub(1);
-        let visit = &self.visits[index];
+        let index = visits.partition_point(|v| v.start <= t).saturating_sub(1);
+        let visit = &visits[index];
         let phase = t - visit.arrival;
         let travel = ((t - visit.start) / (visit.arrival - visit.start)).clamp(0., 1.);
-        let prev = index.checked_sub(1).map(|i| &self.visits[i]);
+        let prev = index.checked_sub(1).map(|i| &visits[i]);
         let from = prev.map_or(pos2(visit.stage.x, top), |v| v.stage);
         let mut deck = stage_position(from, visit.stage, top, travel);
         let exit = ease((t - end) / EXIT);
@@ -242,11 +268,10 @@ impl Routine {
         let shift = vec2(0., egui::lerp(prev.map_or(0., |v| v.shift)..=visit.shift, ease(travel)) * (1. - exit));
         // The underlying detector texture is never modified. Batch the cleaned
         // patches so long sequences don't require a draw call per reflection.
-        p.rect_filled(rect, 0., theme::CANVAS);
-        p.image(texture, image.translate(shift), Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)), Color32::WHITE);
+        draw_image(image.translate(shift));
         let mut cleaned = egui::Mesh::with_texture(texture);
         let opacity = 1. - ease((t - end - EXIT) / 0.8);
-        for v in &self.visits[..=index] {
+        for v in &visits[..=index] {
             let fade = ease((t - v.arrival - 0.32) / 0.64) * opacity;
             if fade > 0. {
                 let patch = Rect::from_center_size(v.spot.center + shift, vec2(13., 13.) * app.view.zoom);

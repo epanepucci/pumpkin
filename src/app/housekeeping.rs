@@ -47,8 +47,12 @@ impl Cleaner {
                 *pixel = Color32::from_gray(255 - pixel.r());
             }
         }
-        // Flip the coin before scanning the image. Ineligible frames get the full wipe.
-        let spots = if RandomState::new().hash_one(()) & 1 == 0 { spots::Routine::find(app) } else { None };
+        // Only scan the frame for routines that need diffraction spots.
+        let spots = match RandomState::new().hash_one(()) % 3 {
+            0 => None,
+            1 => spots::Routine::find(app, false),
+            _ => spots::Routine::find(app, true),
+        };
         Some(Self {
             spots,
             head: ctx.load_texture("Mrs. Pumpkin", head, Default::default()),
@@ -56,7 +60,7 @@ impl Cleaner {
         })
     }
 
-    pub(super) fn is_spot_cleaning(&self) -> bool {
+    pub(super) fn uses_spots(&self) -> bool {
         self.spots.is_some()
     }
 
