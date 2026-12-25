@@ -1,58 +1,58 @@
 use super::{FileSeries, MonitorStatus, PumpkinApp, menus::Dialog, theme};
-use egui::{Button, Color32, Context, ScrollArea, SidePanel, TopBottomPanel, Ui};
+use egui::{Button, Color32, Panel, ScrollArea, Ui};
 use std::path::PathBuf;
 
 impl PumpkinApp {
-    pub(super) fn show_layout(&mut self, ctx: &Context) -> (Option<PathBuf>, Option<egui::Painter>) {
+    pub(super) fn show_layout(&mut self, root: &mut Ui) -> (Option<PathBuf>, Option<egui::Painter>) {
         if !self.show_panel {
             return (None, None);
         }
         if self.mask_return_view.is_none() {
-            TopBottomPanel::top("toolbar").show(ctx, |ui| {
+            Panel::top("toolbar").show(root, |ui| {
                 self.menus(ui);
                 self.toolbar(ui);
             });
         }
-        let status = TopBottomPanel::bottom("status")
-            .exact_height(24.0)
-            .show(ctx, |ui| ui.painter_at(ui.available_rect_before_wrap()))
+        let status = Panel::bottom("status")
+            .exact_size(24.0)
+            .show(root, |ui| ui.painter_at(ui.available_rect_before_wrap()))
             .inner;
         if self.mask_return_view.is_some() {
-            self.mask_workspace(ctx);
+            self.mask_workspace(root);
             return (None, Some(status));
         }
         let mut picked = None;
         if self.show_browser
             && let Some(db) = self.data_browser.as_mut()
         {
-            SidePanel::left("browser").default_width(260.0).show(ctx, |ui| {
+            Panel::left("browser").default_size(260.0).show(root, |ui| {
                 ui.heading("Data browser");
                 ui.separator();
                 ScrollArea::vertical().show(ui, |ui| picked = db.show(ui));
             });
         }
         if self.show_inspector {
-            SidePanel::right("inspector").default_width(260.0).show(ctx, |ui| {
+            Panel::right("inspector").default_size(260.0).show(root, |ui| {
                 ScrollArea::vertical().show(ui, |ui| self.show_inspector_panel(ui));
             });
         }
         if self.file_series.as_ref().is_some_and(|s| s.len() > 1 || self.dozor_data.is_some()) {
-            let axis = TopBottomPanel::bottom("frames").show(ctx, |ui| self.file_timeline(ui)).inner;
+            let axis = Panel::bottom("frames").show(root, |ui| self.file_timeline(ui)).inner;
             if !self.dozor_collapsed
                 && let (Some(data), Some(series)) = (&self.dozor_data, &self.file_series)
             {
-                let max_height = (ctx.available_rect().height() * 0.55).max(72.);
-                let selected = TopBottomPanel::bottom("dozor")
+                let max_height = (root.available_rect_before_wrap().height() * 0.55).max(72.);
+                let selected = Panel::bottom("dozor")
                     .resizable(true)
-                    .default_height(150.)
-                    .height_range(72.0..=max_height)
+                    .default_size(150.)
+                    .size_range(72.0..=max_height)
                     .frame(egui::Frame::new().fill(theme::CANVAS).inner_margin(egui::Margin {
                         top: 8,
                         left: 4,
                         right: 4,
                         bottom: 4,
                     }))
-                    .show(ctx, |ui| crate::dozor::chart(ui, data, self.frame_index, series.len(), axis))
+                    .show(root, |ui| crate::dozor::chart(ui, data, self.frame_index, series.len(), axis))
                     .inner;
                 if let Some(index) = selected
                     && index / self.hdf5_grouping != self.frame_index / self.hdf5_grouping
@@ -61,7 +61,7 @@ impl PumpkinApp {
                 }
             }
         } else if self.connected && !self.monitor_image_ids.is_empty() && self.file_series.is_none() {
-            TopBottomPanel::bottom("history").show(ctx, |ui| self.monitor_timeline(ui));
+            Panel::bottom("history").show(root, |ui| self.monitor_timeline(ui));
         }
         (picked, Some(status))
     }
@@ -88,11 +88,11 @@ impl PumpkinApp {
         self.egui_ctx.request_repaint();
     }
 
-    fn mask_workspace(&mut self, ctx: &Context) {
+    fn mask_workspace(&mut self, root: &mut Ui) {
         let mut exit = false;
-        TopBottomPanel::top("mask_header")
-            .frame(egui::Frame::new().fill(Color32::from_rgb(52, 38, 29)).inner_margin(8))
-            .show(ctx, |ui| {
+        Panel::top("mask_header").frame(egui::Frame::new().fill(Color32::from_rgb(52, 38, 29)).inner_margin(8)).show(
+            root,
+            |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.colored_label(theme::ACCENT, egui::RichText::new("PIXEL MASK EDITOR").strong());
                     if ui.button("Exit editor").on_hover_text("Lock the editor and keep edits in memory").clicked() {
@@ -118,12 +118,13 @@ impl PumpkinApp {
                         self.mask_editor.toolbar(ui);
                     });
                 }
-            });
+            },
+        );
         if exit {
             self.exit_mask_editor();
             return;
         }
-        SidePanel::right("mask_controls").default_width(280.).show(ctx, |ui| {
+        Panel::right("mask_controls").default_size(280.).show(root, |ui| {
             ScrollArea::vertical().show(ui, |ui| {
                 if self.tools_open() {
                     self.mask_editor.show(ui, &self.dcu_url);
@@ -417,6 +418,7 @@ fn scrubber(ui: &mut Ui, pos: &mut usize, count: usize, grouping: usize) -> egui
 mod tests {
     use super::*;
     use eframe::App;
+    use egui::Context;
 
     fn test_app(ctx: &Context) -> PumpkinApp {
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
@@ -490,8 +492,8 @@ mod tests {
         app.contrast.vmax = 1000.;
         let mut run = |events| {
             let mut rect = egui::Rect::NOTHING;
-            let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = crate::run_test_ui(&ctx, egui::RawInput { events, ..Default::default() }, |root| {
+                egui::CentralPanel::default().show(root, |ui| {
                     rect = ui.available_rect_before_wrap();
                     app.histogram(ui);
                 });
@@ -515,8 +517,8 @@ mod tests {
         let mut pos = 0;
         let mut frames = 20;
         let mut run = |events| {
-            let output = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            let output = crate::run_test_ui(&ctx, egui::RawInput { events, ..Default::default() }, |root| {
+                egui::CentralPanel::default().show(root, |ui| {
                     ui.horizontal(|ui| jump_control(ui, &mut frames, &mut pos, 103, 1));
                 });
             });
@@ -554,7 +556,9 @@ mod tests {
                     modifiers: Default::default(),
                 })
                 .to_vec();
-            let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| app.update(ctx, &mut frame));
+            let _ = crate::run_test_ui(&ctx, egui::RawInput { events, ..Default::default() }, |root| {
+                app.ui(root, &mut frame)
+            });
             app.frame_index
         };
         assert_eq!(jump(&mut app, PageDown), 10);
@@ -583,9 +587,11 @@ mod tests {
         let mut frame = eframe::Frame::_new_kittest();
         let mut run = |app: &mut PumpkinApp, events| {
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200., 800.));
-            let _ = ctx.run(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ctx| {
-                app.update(ctx, &mut frame)
-            });
+            let _ = crate::run_test_ui(
+                &ctx,
+                egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
+                |root| app.ui(root, &mut frame),
+            );
             app.last_viewport_rect.bottom()
         };
         for _ in 0..3 {
@@ -654,7 +660,7 @@ mod tests {
                 app.show_inspector = inspector;
                 for _ in 0..3 {
                     let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
-                    let _ = ctx.run(input, |ctx| app.update(ctx, &mut frame));
+                    let _ = crate::run_test_ui(&ctx, input, |root| app.ui(root, &mut frame));
                 }
                 let rect = app.last_viewport_rect;
                 assert_eq!(rect.left() > 150., browser);

@@ -583,7 +583,7 @@ fn tree_row(ui: &mut egui::Ui, open: bool, label: &str) -> bool {
     });
     let response = row.response.interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
     highlight(ui, background, &response, false);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     response.clicked()
 }
 
@@ -600,7 +600,7 @@ fn loading_row(ui: &mut egui::Ui) {
 
 fn error_row(ui: &mut egui::Ui, e: &str) {
     let resp = ui.label(egui::RichText::new(format!("⚠ {e}")).small());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, format!("Error: {e}")));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("Error: {e}")));
 }
 
 const LOADED_SCAN_FILL: egui::Color32 = egui::Color32::from_rgb(50, 54, 61);
@@ -642,7 +642,7 @@ fn scan_row(
             .add(egui::Label::new(egui::RichText::new(icon)).selectable(false).sense(egui::Sense::click()))
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(hint);
-        star.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, marked, hint));
+        star.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, marked, hint));
         if star.clicked() {
             bookmarks.toggle(path);
         }
@@ -655,7 +655,7 @@ fn scan_row(
         });
         let response = if enabled {
             let scan = row.response.interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-            scan.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, path));
+            scan.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, path));
             scan
         } else {
             row.response
@@ -978,8 +978,8 @@ mod tests {
             events,
             ..Default::default()
         };
-        let output = ctx.run(input, |ctx| {
-            egui::SidePanel::left("p").default_width(240.0).show(ctx, |ui| {
+        let output = crate::run_test_ui(ctx, input, |root| {
+            egui::Panel::left("p").default_size(240.0).show(root, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| db.show(ui));
             });
         });
@@ -1025,15 +1025,15 @@ mod tests {
         let mut bookmarks = Bookmarks::load_from(None);
         let mut run = |events, selected| {
             let mut row = None;
-            let output = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
-                egui::SidePanel::left("browser").default_width(240.0).show(ctx, |ui| {
+            let output = crate::run_test_ui(&ctx, egui::RawInput { events, ..Default::default() }, |root| {
+                egui::Panel::left("browser").default_size(240.0).show(root, |ui| {
                     row = Some(scan_row(ui, PATH, &mut bookmarks, true, selected, |ui| {
                         ui.label("scan");
                         ui.label("nimages:42");
                     }));
                 });
             });
-            let fill = if selected { LOADED_SCAN_FILL } else { ctx.style().visuals.selection.bg_fill };
+            let fill = if selected { LOADED_SCAN_FILL } else { ctx.global_style().visuals.selection.bg_fill };
             let highlight = output.shapes.iter().find_map(|s| match &s.shape {
                 egui::Shape::Rect(r) if r.fill == fill => Some(r.rect),
                 _ => None,
@@ -1293,7 +1293,7 @@ mod tests {
     #[test]
     fn star_glyphs_are_in_the_default_font() {
         let ctx = egui::Context::default();
-        let _ = ctx.run(Default::default(), |_| {});
+        let _ = crate::run_test_ui(&ctx, Default::default(), |_| {});
         let font = egui::FontId::proportional(12.0);
         assert!(ctx.fonts_mut(|f| f.has_glyphs(&font, "☆★")));
     }

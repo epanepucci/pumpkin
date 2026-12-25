@@ -228,7 +228,7 @@ pub(crate) fn tone_map(
     params: ToneMapParams,
 ) -> Vec<u8> {
     tone_map_image(pixels, pixel_mask, w, h, params)
-        .pixels
+        .pixels()
         .iter()
         .flat_map(|c| c.to_array())
         .collect()
@@ -287,7 +287,7 @@ mod tests {
             } else {
                 pixel_to_rgb(v, params)
             };
-            let c = img.pixels[i];
+            let c = img.pixels()[i];
             assert_eq!([c.r(), c.g(), c.b(), c.a()], [expected[0], expected[1], expected[2], 255], "pixel {i}");
         }
     }

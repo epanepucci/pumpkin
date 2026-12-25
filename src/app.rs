@@ -1117,12 +1117,12 @@ impl PumpkinApp {
             pan_rect.max.y -= ui.style().interaction.resize_grab_radius_side;
         }
         let response = ui.allocate_rect(pan_rect, egui::Sense::click_and_drag());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, "Detector image viewport"));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "Detector image viewport"));
         if let Some((bottom, right)) = profile_rects {
             let corner = egui::Rect::from_min_max(right.left_bottom(), bottom.right_bottom() + egui::vec2(s, 0.0));
             for (rect, label) in [(bottom, "Column intensity profile"), (right, "Row intensity profile"), (corner, "Profile scale")] {
                 ui.allocate_rect(rect, egui::Sense::hover())
-                    .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, label));
+                    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, label));
             }
         }
 
@@ -1161,7 +1161,7 @@ impl PumpkinApp {
                 }
             }
             if let Some(ref texture) = self.splash_texture {
-                let tex_size = texture.size_vec2();
+                let tex_size = texture.resolution_vec2();
                 let scale = (available.width() / tex_size.x)
                     .min(available.height() / tex_size.y)
                     .min(1.0);
@@ -1738,7 +1738,8 @@ impl PumpkinApp {
 }
 
 impl eframe::App for PumpkinApp {
-    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = &root.ctx().clone();
         let quit_shortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Q);
         let next_image_shortcut = KeyboardShortcut::new(Modifiers::NONE, Key::ArrowRight);
         let previous_image_shortcut = KeyboardShortcut::new(Modifiers::NONE, Key::ArrowLeft);
@@ -1799,7 +1800,7 @@ impl eframe::App for PumpkinApp {
         if self.tools_open() {
             self.mask_editor.show_confirm(ctx, &self.dcu_url);
         }
-        if self.tools_open() && !ctx.wants_keyboard_input() {
+        if self.tools_open() && !ctx.egui_wants_keyboard_input() {
             if ctx.input_mut(|i| i.consume_shortcut(&redo_shortcut)) {
                 self.mask_editor.redo();
             } else if ctx.input_mut(|i| i.consume_shortcut(&undo_shortcut)) {
@@ -1841,7 +1842,7 @@ impl eframe::App for PumpkinApp {
         // egui-winit turns Ctrl+C (with or without Shift) into Event::Copy and never
         // emits the key event, so a KeyboardShortcut for it can't match. Use the event
         // instead, unless a text field is focused and wants it for its own copy.
-        if !editing && !ctx.wants_keyboard_input() {
+        if !editing && !ctx.egui_wants_keyboard_input() {
             let copy_requested = ctx.input_mut(|i| {
                 let before = i.events.len();
                 i.events.retain(|e| !matches!(e, egui::Event::Copy));
@@ -2051,7 +2052,7 @@ impl eframe::App for PumpkinApp {
             }
         }
 
-        let (browser_file, status) = self.show_layout(ctx);
+        let (browser_file, status) = self.show_layout(root);
         if let Some(path) = browser_file {
             self.disconnect();
             if let Some(parent) = path.parent() {
@@ -2069,7 +2070,7 @@ impl eframe::App for PumpkinApp {
             ctx.request_repaint();
         }
 
-        CentralPanel::default().frame(egui::Frame::new().fill(theme::CANVAS)).show(ctx, |ui| {
+        CentralPanel::default().frame(egui::Frame::new().fill(theme::CANVAS)).show(root, |ui| {
             self.show_viewport(ctx, ui, status.as_ref());
         });
     }

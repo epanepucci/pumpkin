@@ -305,8 +305,8 @@ mod tests {
         let bottom = Rect::from_min_max(Pos2::new(0.0, 30.0), Pos2::new(40.0, 120.0));
         let right = Rect::from_min_max(Pos2::new(40.0, 0.0), Pos2::new(130.0, 30.0));
         let ctx = egui::Context::default();
-        let out = ctx.run(Default::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| draw(ui.painter(), &p, &view, origin, bottom, right, false, false, Some((3, 1))));
+        let out = crate::run_test_ui(&ctx, Default::default(), |root| {
+            egui::CentralPanel::default().show(root, |ui| draw(ui.painter(), &p, &view, origin, bottom, right, false, false, Some((3, 1))));
         });
         let mut lines = Vec::new();
         let mut texts = Vec::new();

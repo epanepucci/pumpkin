@@ -165,7 +165,7 @@ fn index_at(axis: egui::Rangef, total: usize, x: f32) -> usize {
 /// Missing quality samples leave gaps instead of shifting later frames.
 pub fn chart(ui: &mut egui::Ui, data: &DozorData, current: usize, total: usize, axis: egui::Rangef) -> Option<usize> {
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, "Dozor quality chart"));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "Dozor quality chart"));
     if rect.height() < 30. || axis.span() < 2. || total == 0 {
         return None;
     }

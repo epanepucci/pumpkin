@@ -213,7 +213,7 @@ fn copy_icon(ui: &mut Ui, json: bool) -> egui::Response {
     let hint = if json { "Copy metadata as JSON" } else { "Copy metadata as plain text" };
     let size = egui::vec2(if json { 42. } else { 24. }, 22.);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), hint));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), hint));
     let style = ui.style().interact(&response);
     let painter = ui.painter();
     let color = style.fg_stroke.color;

@@ -447,7 +447,7 @@ impl MaskEditor {
                 "Discard and download",
             ),
         };
-        let modal = egui::Modal::new(egui::Id::new("mask_confirm")).show(ctx, |ui| {
+        let modal = egui::Modal::new(egui::Id::unique("mask_confirm")).show(ctx, |ui| {
             ui.set_max_width(380.0);
             ui.label(text);
             ui.add_space(8.0);
@@ -663,13 +663,13 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let _ = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
+            let _ = crate::run_test_ui(&ctx, input, |root| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(root, |ui| {
                     let rect = ui.available_rect_before_wrap();
                     let r = ui.allocate_rect(rect, egui::Sense::click_and_drag());
                     e.handle_input(&r, &view, rect.min);
                 });
-                e.texture(ctx);
+                e.texture(&ctx);
             });
             let s = e.session.as_ref().unwrap();
             (s.added, s.undo.len())

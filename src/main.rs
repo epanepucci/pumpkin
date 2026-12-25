@@ -316,3 +316,11 @@ fn parse_colormap(name: &str) -> Colormap {
         }
     }
 }
+
+#[cfg(test)]
+fn run_test_ui(ctx: &egui::Context, input: egui::RawInput, ui: impl FnMut(&mut egui::Ui)) -> egui::FullOutput {
+    let mut output = ctx.run_ui(input, ui);
+    // Headless tests inspect shapes and interactions without a texture renderer.
+    output.textures_delta.clear();
+    output
+}

@@ -53,7 +53,7 @@ mod glyph_tests {
     #[test]
     fn ui_text_glyphs_are_in_the_default_fonts() {
         let ctx = egui::Context::default();
-        let _ = ctx.run(Default::default(), |_| {});
+        let _ = crate::run_test_ui(&ctx, Default::default(), |_| {});
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut missing = Vec::new();
         let mut checked = 0;
