@@ -1353,6 +1353,13 @@ impl PumpkinApp {
                 );
             }
         }
+        if let Some(cleaner) = &self.cleaner && cleaner.is_spot_cleaning() {
+            if cleaner.paint_spots(ui, texture_id, image_screen_rect, self) {
+                return;
+            }
+            self.cleaner = None;
+        }
+
         self.draw_series_name_overlay(ui, available, frame);
 
         if brush_active {
@@ -1780,7 +1787,7 @@ impl eframe::App for PumpkinApp {
         } else if ctx.input(|i| i.events.iter().any(|event| matches!(event,
             egui::Event::Key { key: Key::F4, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none()
         ))) {
-            self.cleaner = if self.cleaner.is_some() { None } else { housekeeping::Cleaner::new(ctx) };
+            self.cleaner = if self.cleaner.is_some() { None } else { housekeeping::Cleaner::new(ctx, self) };
         }
         if !editing && ctx.input_mut(|i| i.consume_shortcut(&movie_shortcut)) {
             self.toggle_movie();
@@ -2084,7 +2091,7 @@ impl eframe::App for PumpkinApp {
         CentralPanel::default().frame(egui::Frame::new().fill(theme::CANVAS)).show(root, |ui| {
             self.show_viewport(ctx, ui, status.as_ref());
             if let Some(cleaner) = &self.cleaner
-                && !cleaner.paint(ui, self.last_viewport_rect)
+                && !cleaner.paint_wipe(ui, self.last_viewport_rect)
             {
                 self.cleaner = None;
             }

@@ -2,10 +2,12 @@
 use super::{PumpkinApp, theme};
 use egui::{Color32, Context, Painter, Pos2, Rect, Shape, Stroke, TextureHandle, Ui, pos2, vec2};
 use std::f32::consts::{PI, TAU};
+use std::hash::{BuildHasher, RandomState};
 
 pub(super) struct Cleaner {
     head: TextureHandle,
     start: f64,
+    spots: Option<spots::Routine>,
 }
 
 fn ease(t: f32) -> f32 {
@@ -14,7 +16,7 @@ fn ease(t: f32) -> f32 {
 }
 
 impl Cleaner {
-    pub(super) fn new(ctx: &Context) -> Option<Self> {
+    pub(super) fn new(ctx: &Context, app: &PumpkinApp) -> Option<Self> {
         let mut head =
             PumpkinApp::decode_splash_png(include_bytes!("../../artwork/mrs-pumpkin-head-small.png")).ok()?;
         // Key out only the white background connected to the border, keeping the eyes and bow.
@@ -45,10 +47,29 @@ impl Cleaner {
                 *pixel = Color32::from_gray(255 - pixel.r());
             }
         }
-        Some(Self { head: ctx.load_texture("Mrs. Pumpkin", head, Default::default()), start: ctx.input(|i| i.time) })
+        // Flip the coin before scanning the image. Ineligible frames get the full wipe.
+        let spots = if RandomState::new().hash_one(()) & 1 == 0 { spots::Routine::find(app) } else { None };
+        Some(Self {
+            spots,
+            head: ctx.load_texture("Mrs. Pumpkin", head, Default::default()),
+            start: ctx.input(|i| i.time),
+        })
     }
 
-    pub(super) fn paint(&self, ui: &Ui, rect: Rect) -> bool {
+    pub(super) fn is_spot_cleaning(&self) -> bool {
+        self.spots.is_some()
+    }
+
+    pub(super) fn paint_spots(&self, ui: &Ui, texture: egui::TextureId, image: Rect, app: &PumpkinApp) -> bool {
+        let Some(scene) = &self.spots else { return false };
+        let t = (ui.input(|i| i.time) - self.start) as f32;
+        scene.paint(self, ui, texture, image, app, t)
+    }
+
+    pub(super) fn paint_wipe(&self, ui: &Ui, rect: Rect) -> bool {
+        if self.spots.is_some() {
+            return true;
+        }
         let t = (ui.input(|i| i.time) - self.start) as f32;
         if t >= 11. || !rect.is_positive() {
             return false;
@@ -92,17 +113,30 @@ impl Cleaner {
 
         let ink = Color32::WHITE;
         let line = Stroke::new((s * 0.0035).max(1.), ink);
-        let waist = shoulder + vec2(0., 0.085 * s);
-        let hem = waist + vec2(0.006 * s * stride.sin(), 0.085 * s);
-        p.line_segment([shoulder, waist], line);
         // A telescoping handle lets her stand on the bottom edge for the whole wipe.
         let reach = ((cloth.x - x) / (0.05 * s)).clamp(-1., 1.);
         let hand = shoulder + vec2(0.108 * s * reach, (cloth.y - shoulder.y).clamp(-0.022 * s, 0.045 * s));
         p.line_segment([hand, cloth], Stroke::new(0.009 * s, Color32::BLACK));
         p.line_segment([hand, cloth], line);
+        self.figure(&p, shoulder, s, stride, 1., [hand, hand + (cloth - hand).normalized() * 0.035 * s]);
+        draw_cloth(&p, cloth, width, s, t);
+        true
+    }
+    fn figure(&self, p: &Painter, shoulder: Pos2, s: f32, stride: f32, walking: f32, grips: [Pos2; 2]) {
+        let x = shoulder.x;
+        let floor = shoulder.y + s * (0.264 + 0.008 * stride.sin().abs());
+        let reach = ((grips[0].x - x) / (0.05 * s)).clamp(-1., 1.);
+        let ink = Color32::WHITE;
+        let line = Stroke::new((s * 0.0035).max(1.), ink);
+        let waist = shoulder + vec2(0., 0.085 * s);
+        let hem = waist + vec2(0.006 * s * stride.sin(), 0.085 * s);
+        p.line_segment([shoulder, waist], line);
         for sign in [-1., 1.] {
             let step = sign * stride.sin();
-            let foot = pos2(x + s * (0.022 * sign + 0.036 * step), floor - s * 0.023 * (sign * stride.cos()).max(0.));
+            let foot = pos2(
+                x + s * (0.022 * sign + 0.036 * step),
+                floor - s * 0.023 * walking * (sign * stride.cos()).max(0.),
+            );
             let leg = hem + vec2(0.013 * s * sign, -0.004 * s);
             let knee = leg.lerp(foot, 0.5) + vec2(0.014 * s * (1. - step.abs()), 0.);
             p.add(Shape::line(vec![leg, knee, foot, foot + vec2(sign * s * 0.017, 0.)], line));
@@ -119,7 +153,7 @@ impl Cleaner {
             Color32::BLACK,
             line,
         ));
-        for grip in [hand, hand + (cloth - hand).normalized() * 0.035 * s] {
+        for grip in grips {
             let elbow = shoulder.lerp(grip, 0.5) + vec2(-0.012 * s * reach, 0.038 * s);
             p.add(Shape::line(vec![shoulder, elbow, grip], line));
             p.circle_filled(grip, 0.007 * s, ink);
@@ -131,8 +165,6 @@ impl Cleaner {
             Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
             Color32::WHITE,
         );
-        draw_cloth(&p, cloth, width, s, t);
-        true
     }
 }
 
@@ -167,3 +199,5 @@ fn draw_cloth(p: &Painter, center: Pos2, width: f32, s: f32, t: f32) {
         p.vline(star.x, star.y - r..=star.y + r, (1.5, white));
     }
 }
+
+mod spots;
