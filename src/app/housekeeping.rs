@@ -48,10 +48,11 @@ impl Cleaner {
             }
         }
         // Only scan the frame for routines that need diffraction spots.
-        let spots = match RandomState::new().hash_one(()) % 3 {
+        let spots = match RandomState::new().hash_one(()) % 4 {
             0 => None,
-            1 => spots::Routine::find(app, false),
-            _ => spots::Routine::find(app, true),
+            1 => spots::Routine::find(app, spots::Act::Stage),
+            2 => spots::Routine::find(app, spots::Act::Fishing),
+            _ => spots::Routine::find(app, spots::Act::Constellation),
         };
         Some(Self {
             spots,

@@ -3,6 +3,7 @@ use crate::{frame::Frame, viewport::ViewState};
 use egui::{Color32, Painter, Pos2, Rect, Stroke, TextureId, Ui, pos2, vec2};
 use std::f32::consts::TAU;
 
+mod constellation;
 mod fishing;
 
 const SCRUB: f32 = 1.35;
@@ -17,7 +18,14 @@ struct Visit {
     arrival: f32,
 }
 
+pub(super) enum Act {
+    Stage,
+    Fishing,
+    Constellation,
+}
+
 enum Scene {
+    Constellation(constellation::Chart),
     Stage(Vec<Visit>),
     Fishing(Vec<Spot>),
 }
@@ -193,7 +201,7 @@ fn draw_stage(p: &Painter, deck: Pos2, top: f32, s: f32) {
 }
 
 impl Routine {
-    pub(super) fn find(app: &PumpkinApp, fishing: bool) -> Option<Self> {
+    pub(super) fn find(app: &PumpkinApp, act: Act) -> Option<Self> {
         let frame = app.frame.as_ref()?;
         let viewport = app.last_viewport_rect;
         if !viewport.is_positive() || app.movie_playing {
@@ -205,16 +213,17 @@ impl Routine {
         );
         let targets =
             targets(frame, &app.view, viewport, app.contrast.vmin + 0.7 * (app.contrast.vmax - app.contrast.vmin));
-        (!targets.is_empty()).then(|| Self {
-            scene: if fishing {
-                Scene::Fishing(fishing::choose(targets, viewport))
-            } else {
-                Scene::Stage(route(targets, viewport))
-            },
-            viewport,
-            image,
-            generation: app.frame_generation,
-        })
+        if targets.is_empty() {
+            return None;
+        }
+        let scene = match act {
+            Act::Stage => Scene::Stage(route(targets, viewport)),
+            Act::Fishing => Scene::Fishing(fishing::choose(targets, viewport)),
+            Act::Constellation => {
+                Scene::Constellation(constellation::Chart::new(&targets, viewport, frame.metadata.wavelength)?)
+            }
+        };
+        Some(Self { scene, viewport, image, generation: app.frame_generation })
     }
 
     pub(super) fn paint(
@@ -231,6 +240,7 @@ impl Routine {
             return false;
         }
         let duration = match &self.scene {
+            Scene::Constellation(chart) => chart.duration(),
             Scene::Stage(visits) => visits.last().unwrap().arrival + SCRUB + EXIT + 0.8,
             Scene::Fishing(spots) => fishing::duration(spots.len()),
         };
@@ -244,6 +254,11 @@ impl Routine {
             p.image(texture, image, Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)), Color32::WHITE);
         };
         let visits = match &self.scene {
+            Scene::Constellation(chart) => {
+                draw_image(image);
+                chart.paint(actor, &p, t);
+                return true;
+            }
             Scene::Fishing(spots) => {
                 draw_image(image);
                 fishing::paint(actor, &p, spots, texture, app.view.zoom, t);
