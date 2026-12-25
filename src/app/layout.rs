@@ -291,7 +291,7 @@ impl PumpkinApp {
                     ui.add(egui::DragValue::new(&mut grouping).range(1..=total).speed(0.1));
                 }
             }
-            jump_control(ui, &mut self.jump_frames);
+            jump_control(ui, &mut self.jump_frames, &mut index, total, grouping);
             toggle = ui
                 .add_enabled(!self.connected, Button::new(if self.movie_playing { "Stop" } else { "Play" }))
                 .clicked();
@@ -308,6 +308,7 @@ impl PumpkinApp {
         if index != self.frame_index || grouping != self.hdf5_grouping {
             self.hdf5_grouping = grouping;
             self.frame_index = index;
+            self.movie_last_advance = std::time::Instant::now();
             self.request_frame(index);
         }
         if toggle {
@@ -329,7 +330,7 @@ impl PumpkinApp {
                 }
             });
             ui.label(format!("{} images", ids.len()));
-            jump_control(ui, &mut self.jump_frames);
+            jump_control(ui, &mut self.jump_frames, &mut pos, ids.len(), 1);
         });
         scrubber(ui, &mut pos, ids.len(), 1);
         if pos != old {
@@ -353,10 +354,26 @@ fn pixel_readout(frame: &crate::frame::Frame, x: f32, y: f32) -> Option<String> 
     Some(text)
 }
 
-fn jump_control(ui: &mut Ui, frames: &mut usize) {
+pub(super) fn page_target(current: usize, total: usize, group: usize, jump: usize, forward: bool) -> usize {
+    // Move by whole groups, including the final partial group.
+    let steps = jump.div_ceil(group);
+    let pos = current / group;
+    let target = if forward { pos.saturating_add(steps).min((total - 1) / group) } else { pos.saturating_sub(steps) };
+    target * group
+}
+
+fn jump_control(ui: &mut Ui, frames: &mut usize, pos: &mut usize, total: usize, group: usize) {
     ui.label("Jump");
+    let back = page_target(*pos, total, group, *frames, false);
+    if ui.add_enabled(*pos != back, Button::new("◀◀")).on_hover_text("Jump back (Page Up)").clicked() {
+        *pos = back;
+    }
     ui.add(egui::DragValue::new(frames).range(1..=usize::MAX).speed(0.25))
-        .on_hover_text("Page Up jumps back, Page Down jumps forward. Click to type a frame count or drag to adjust.");
+        .on_hover_text("Click to type a frame count or drag to adjust.");
+    let next = page_target(*pos, total, group, *frames, true);
+    if ui.add_enabled(*pos != next, Button::new("▶▶")).on_hover_text("Jump forward (Page Down)").clicked() {
+        *pos = next;
+    }
 }
 
 fn transport(ui: &mut Ui, pos: &mut usize, count: usize) {
@@ -490,6 +507,34 @@ mod tests {
         assert!(!app.contrast.auto && !app.auto_region);
         assert!(app.contrast.vmin > 1. && app.contrast.vmin < 100.);
         assert_eq!(app.contrast.vmax, 1000.);
+    }
+
+    #[test]
+    fn jump_buttons_move_by_the_configured_count() {
+        let ctx = Context::default();
+        let mut pos = 0;
+        let mut frames = 20;
+        let mut run = |events| {
+            let output = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.horizontal(|ui| jump_control(ui, &mut frames, &mut pos, 103, 1));
+                });
+            });
+            (output, pos)
+        };
+        for (label, expected) in [("▶▶", 20), ("◀◀", 0)] {
+            let (output, _) = run(vec![]);
+            let point = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect().center()),
+                    _ => None,
+                })
+                .unwrap();
+            run(vec![egui::Event::PointerMoved(point), press(point, true)]);
+            assert_eq!(run(vec![press(point, false)]).1, expected);
+        }
     }
 
     #[test]

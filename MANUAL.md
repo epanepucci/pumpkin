@@ -254,7 +254,7 @@ For a multi-frame HDF5 or CBF series, the bottom timeline shows:
 **Left / Right arrow keys** step through frames when the mouse is over the
 viewport. **Ctrl+G** opens a small box to jump to a frame number. HDF5 indices start at zero.
 
-**Page Down** jumps forward and **Page Up** jumps back. Click the **Jump**
+**▶▶** or **Page Down** jumps forward. **◀◀** or **Page Up** jumps back. Click the **Jump**
 value in the bottom timeline to type a frame count, or drag to adjust it.
 The default is 10 frames. The value applies to files and detector history
 for this session. Jumps count available frames, skip gaps and stop at the

@@ -1034,14 +1034,7 @@ impl PumpkinApp {
         } else {
             (self.frame_index, self.hdf5_grouping)
         };
-        // Move by whole groups in either direction, including the final partial group.
-        let steps = self.jump_frames.div_ceil(group);
-        let pos = current / group;
-        let target = if forward {
-            pos.saturating_add(steps).min((total - 1) / group)
-        } else {
-            pos.saturating_sub(steps)
-        } * group;
+        let target = layout::page_target(current, total, group, self.jump_frames, forward);
         if target == current { return; }
         if monitoring {
             self.select_monitor_image(self.monitor_image_ids[target]);
