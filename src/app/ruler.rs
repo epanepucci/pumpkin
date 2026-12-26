@@ -7,7 +7,6 @@ use egui::{Color32, CursorIcon, FontId, Painter, PointerButton, Pos2, Rect, Resp
 
 #[derive(Default)]
 pub(super) struct Ruler {
-    pub enabled: bool,
     pub style: Style,
     measurements: Measurements,
 }
@@ -39,29 +38,21 @@ impl Ruler {
 
     pub fn controls(&mut self, ui: &mut Ui) {
         if ui
-            .toggle_value(&mut self.enabled, "Ruler")
-            .on_hover_text("Right-drag to measure detector distance or move an endpoint. Turn off to use Line Profile.")
-            .changed()
-        {
-            self.measurements.dragging = None;
-        }
-        if self.enabled
-            && ui
-                .add_enabled(!self.measurements.dimensions.is_empty(), egui::Button::new("Clear"))
-                .on_hover_text("Clear all ruler measurements")
-                .clicked()
+            .add_enabled(!self.measurements.dimensions.is_empty(), egui::Button::new("Clear"))
+            .on_hover_text("Clear all ruler measurements")
+            .clicked()
         {
             self.clear();
         }
     }
 
-    pub fn settings(&mut self, ui: &mut Ui, frame: Option<&Frame>) {
+    pub fn settings(&mut self, ui: &mut Ui, frame: Option<&Frame>, enabled: &mut bool) {
         let style = &mut self.style;
         let measurements = &mut self.measurements;
         super::inspector::overlay_group(
             ui,
             "Ruler",
-            &mut self.enabled,
+            enabled,
             &mut style.color,
             &mut style.width,
             Some(&mut style.font_scale),
@@ -77,7 +68,7 @@ impl Ruler {
                 }
             },
         );
-        if !self.enabled {
+        if !*enabled {
             self.measurements.dragging = None;
         }
     }

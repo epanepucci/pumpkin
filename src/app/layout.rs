@@ -1,4 +1,4 @@
-use super::{FileSeries, MonitorStatus, PumpkinApp, menus::Dialog, theme};
+use super::{FileSeries, MonitorStatus, PumpkinApp, RightDrag, menus::Dialog, theme};
 use egui::{Button, Color32, Panel, ScrollArea, Ui};
 use std::path::PathBuf;
 
@@ -225,7 +225,21 @@ impl PumpkinApp {
                 if ui.button("1:1").on_hover_text("Show one detector pixel per screen pixel (Ctrl+1)").clicked() {
                     self.view.zoom_to_one(self.last_viewport_rect);
                 }
-                self.ruler.controls(ui);
+                ui.separator();
+                ui.label("Right-drag");
+                egui::ComboBox::from_id_salt("right_drag")
+                    .selected_text(self.right_drag.label())
+                    .show_ui(ui, |ui| {
+                        for mode in [RightDrag::Foreground, RightDrag::Ruler, RightDrag::LineProfile, RightDrag::Off] {
+                            ui.selectable_value(&mut self.right_drag, mode, mode.label());
+                        }
+                    })
+                    .response
+                    .on_hover_text("Choose what dragging the right mouse button does over the image");
+                if self.right_drag == RightDrag::Ruler {
+                    self.ruler.controls(ui);
+                }
+                ui.separator();
                 ui.toggle_value(&mut self.overlays.show_resolution_rings, "Rings")
                     .on_hover_text("Show resolution rings around the beam center");
                 ui.toggle_value(&mut self.overlays.show_beam_center, "Center")
@@ -536,6 +550,52 @@ mod tests {
             None,
             false,
         )
+    }
+
+    #[test]
+    fn right_drag_only_runs_the_selected_tool() {
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        let frame =
+            crate::cbf_loader::decode_cbf(&crate::cbf_loader::tests::make_cbf(128, 128, &[10; 128 * 128])).unwrap();
+        app.on_new_frame(std::sync::Arc::new(frame));
+        app.contrast.vmin = 0.;
+        app.contrast.vmax = 200.;
+        let run = |app: &mut PumpkinApp, events| {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500., 400.));
+            let _ = crate::run_test_ui(
+                &ctx,
+                egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
+                |ui| app.show_viewport(&ctx, ui, None),
+            );
+        };
+        run(&mut app, vec![]);
+        let a = app.last_viewport_rect.center();
+        let b = a + egui::vec2(40., 0.);
+        let drag = |app: &mut PumpkinApp| {
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            run(app, vec![egui::Event::PointerMoved(a), button(a, true)]);
+            run(app, vec![egui::Event::PointerMoved(b)]);
+            run(app, vec![button(b, false)]);
+        };
+        let offset = app.view.offset;
+        drag(&mut app);
+        assert!(app.contrast.vmax < 200. && !app.contrast.auto);
+        let adjusted = app.contrast.vmax;
+        for mode in [RightDrag::Off, RightDrag::Ruler, RightDrag::LineProfile] {
+            assert!(app.line_profile_start.is_none());
+            app.right_drag = mode;
+            drag(&mut app);
+            assert_eq!(app.contrast.vmax, adjusted);
+            assert_eq!(app.view.offset, offset);
+        }
+        assert!(!app.line_profile_data.is_empty());
+        assert_eq!(app.line_profile_start.unwrap().distance(app.line_profile_end.unwrap()), 40.);
     }
 
     #[test]

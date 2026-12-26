@@ -23,6 +23,34 @@ mod menus;
 mod ruler;
 mod theme;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum RightDrag {
+    #[default]
+    Foreground,
+    Ruler,
+    LineProfile,
+    Off,
+}
+
+impl RightDrag {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Foreground => "Foreground",
+            Self::Ruler => "Ruler",
+            Self::LineProfile => "Line Profile",
+            Self::Off => "Off",
+        }
+    }
+
+    fn toggle(&mut self, tool: Self, enabled: bool) {
+        if enabled {
+            *self = tool;
+        } else if *self == tool {
+            *self = Self::Foreground;
+        }
+    }
+}
+
 pub struct PumpkinApp {
     frame: Option<Arc<Frame>>,
     monitor_status_rx: Option<watch::Receiver<MonitorStatus>>,
@@ -159,6 +187,7 @@ pub struct PumpkinApp {
     dozor_data: Option<crate::dozor::DozorData>,
     dozor_collapsed: bool,
 
+    right_drag: RightDrag,
     ruler: ruler::Ruler,
 
     // Line profile (right-button drag)
@@ -312,6 +341,7 @@ impl PumpkinApp {
             mask_editor: Default::default(),
             dozor_data: None,
             dozor_collapsed: false,
+            right_drag: RightDrag::default(),
             ruler: Default::default(),
             line_profile_start: None,
             line_profile_end: None,
@@ -692,7 +722,7 @@ impl PumpkinApp {
                     ui.label("Tab"); ui.label("Hide / show controls"); ui.end_row();
                     ui.label("Ctrl+P"); ui.label("Play / stop movie (HDF5 / CBF)"); ui.end_row();
                     ui.label("Ctrl+R"); ui.label("Toggle resolution rings"); ui.end_row();
-                    ui.label("Right-drag"); ui.label("Measure distance with Ruler, otherwise Line Profile"); ui.end_row();
+                    ui.label("Right-drag"); ui.label("Foreground by default. Choose Ruler, Line Profile or Off in the toolbar."); ui.end_row();
                     ui.label("Ctrl+I"); ui.label("Toggle Integral Projection"); ui.end_row();
                     if self.eiger_tools_enabled {
                         ui.label("Ctrl+Z"); ui.label("Undo mask brush stroke"); ui.end_row();
@@ -1204,10 +1234,12 @@ impl PumpkinApp {
             self.pending_fit = false;
         }
 
-        // Hold F and drag with the left button: adjust the Foreground (vmax) setting.
+        // F + left drag adjusts foreground independently of the selected right-drag tool.
         // Dragging right brightens the image (lower vmax), left darkens it.
-        let contrast_drag = ctx.input(|i| i.key_down(egui::Key::F))
-            && response.dragged_by(egui::PointerButton::Primary);
+        let right_drag = if self.mask_return_view.is_some() { RightDrag::Off } else { self.right_drag };
+        let contrast_drag = (ctx.input(|i| i.key_down(egui::Key::F))
+            && response.dragged_by(egui::PointerButton::Primary))
+            || (right_drag == RightDrag::Foreground && response.dragged_by(egui::PointerButton::Secondary));
         if contrast_drag {
             const CONTRAST_DRAG_SPEED: f32 = 0.005; // log-units of vmax per pixel
             let dx = response.drag_delta().x;
@@ -1254,13 +1286,12 @@ impl PumpkinApp {
             self.paint_status(painter, frame, response.hover_pos());
         }
 
-        let measuring = self.ruler.enabled && self.mask_return_view.is_none();
+        let measuring = right_drag == RightDrag::Ruler;
         if measuring {
             self.ruler.interact(&response, &self.view, frame);
-        } else {
-            // Right-button drag: start or update the line profile.
+        } else if right_drag == RightDrag::LineProfile {
             if response.drag_started_by(egui::PointerButton::Secondary) {
-                if let Some(pos) = response.interact_pointer_pos() {
+                if let Some(pos) = ctx.input(|i| i.pointer.press_origin()) {
                     let img = self.view.screen_to_image(pos, available.min);
                     self.line_profile_start = Some(img);
                     self.line_profile_end = Some(img);
@@ -1546,6 +1577,10 @@ impl PumpkinApp {
 
         if measuring {
             self.ruler.paint(&painter, &self.view, frame);
+            return;
+        }
+
+        if right_drag != RightDrag::LineProfile {
             return;
         }
 
@@ -1850,7 +1885,7 @@ impl eframe::App for PumpkinApp {
         }
 
         self.show_dialog(ctx);
-        if !self.ruler.enabled { self.show_line_profile_window(ctx); }
+        if !editing && self.right_drag == RightDrag::LineProfile { self.show_line_profile_window(ctx); }
 
         if !editing && self.file_series.is_some() && ctx.input_mut(|i| i.consume_shortcut(&goto_shortcut)) {
             self.open_frame_dialog();

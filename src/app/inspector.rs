@@ -1,4 +1,4 @@
-use super::PumpkinApp;
+use super::{PumpkinApp, RightDrag};
 use crate::contrast::{auto_contrast, auto_contrast_region};
 use crate::image_render::Colormap;
 use egui::Ui;
@@ -103,13 +103,16 @@ impl PumpkinApp {
         });
         ui.add_space(6.);
         settings_group(ui, |ui| {
-            ui.strong("Line Profile");
+            let mut active = self.right_drag == RightDrag::LineProfile;
+            if ui
+                .checkbox(&mut active, egui::RichText::new("Line Profile").strong())
+                .on_hover_text("Assign right-drag to Line Profile. Uncheck to return to Foreground.")
+                .changed()
+            {
+                self.right_drag.toggle(RightDrag::LineProfile, active);
+            }
             indented_settings(ui, |ui| {
-                ui.small(if self.ruler.enabled {
-                    "Turn off Ruler to draw a line profile."
-                } else {
-                    "Right-drag on the image to measure."
-                });
+                ui.small("Enable Line Profile and right-drag to sample intensities.");
                 ui.horizontal(|ui| {
                     ui.label("Width (px)");
                     let mut width = self.line_profile_width;
@@ -211,7 +214,9 @@ impl PumpkinApp {
             |_| {},
         );
         ui.add_space(6.0);
-        self.ruler.settings(ui, self.frame.as_deref());
+        let mut measuring = self.right_drag == RightDrag::Ruler;
+        self.ruler.settings(ui, self.frame.as_deref(), &mut measuring);
+        self.right_drag.toggle(RightDrag::Ruler, measuring);
     }
 
     fn metadata_section(&self, ui: &mut Ui) {

@@ -126,7 +126,7 @@ out the image.
 
 * Adjust **Foreground** in the main contrast panel. Expand **Advanced contrast**
   to adjust **Background** and **Gamma**.
-* **Hold F and drag the left mouse button sideways over the image** to change
+* **Right-drag horizontally** (default) or **hold F and left-drag** to change
   Foreground without touching the side panel. Dragging right brightens the
   image, dragging left darkens it. This switches off automatic adjustment on new frames. The image does not
   pan while F is held.
@@ -311,9 +311,17 @@ without covering the image.
 **Hold Z** to show a magnified view around the cursor with the pixel values.
 Its size is set by `loupe_radius` in the config file (half-width in detector pixels).
 
+### Right-drag controls
+
+Use **Right-drag** in the toolbar to choose **Foreground** (default),
+**Ruler**, **Line Profile** or **Off**. Only one action is active at a time.
+The Ruler and Line Profile checkboxes in the Inspector also select the tool.
+Unchecking the active tool returns to Foreground. **F + left-drag** adjusts
+Foreground even when right-drag is off.
+
 ### Ruler
 
-Turn on **Ruler** in the toolbar. Hold the **right mouse button** at the first
+Select **Right-drag → Ruler** in the toolbar. Hold the **right mouse button** at the first
 point and drag to the second. The dimension line shows the distance in the
 detector plane. It uses the horizontal and vertical pixel sizes from the
 image metadata and displays millimetres (mm) or micrometres (µm). If either
@@ -325,7 +333,7 @@ of the same size in the series. Expand **Inspector → Overlays → Ruler** to
 see the measurements. With multiple measurements, each number matches the
 label on the image. Click **×** beside a measurement to remove just that one.
 The toolbar’s **Clear** button removes them all. Turning **Ruler**
-off hides the measurements and restores right-drag for line profiles.
+off hides the measurements. Select it again to show them.
 Opening a different dataset clears the measurements.
 
 ### Integral Projection
@@ -337,7 +345,7 @@ switch to a logarithmic scale or show the mean instead of the sum.
 
 ### Line Profile
 
-Drag with the **right** mouse button across the image. A **Line Profile**
+Select **Right-drag → Line Profile** in the toolbar or check **Inspector → Profiles → Line Profile**. Then right-drag across the image. A **Line Profile**
 window shows the summed intensity along the line. Peaks are marked and, where
 the geometry is known, labelled with their d-spacing; the spacing between
 neighbouring peaks is annotated too.
@@ -508,7 +516,7 @@ recreates them.
 |---|---|
 | Scroll | Zoom |
 | Left-drag | Pan |
-| Right-drag | Draw a line profile, or measure and move endpoints with **Ruler** on |
+| Right-drag | Adjust Foreground by default, or choose Ruler, Line Profile or Off in the toolbar |
 | Hold F + left-drag | Change contrast |
 | Hover | Pixel value and resolution balloon |
 
