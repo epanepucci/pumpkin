@@ -225,6 +225,7 @@ impl PumpkinApp {
                 if ui.button("1:1").on_hover_text("Show one detector pixel per screen pixel (Ctrl+1)").clicked() {
                     self.view.zoom_to_one(self.last_viewport_rect);
                 }
+                self.ruler.controls(ui);
                 ui.toggle_value(&mut self.overlays.show_resolution_rings, "Rings")
                     .on_hover_text("Show resolution rings around the beam center");
                 ui.toggle_value(&mut self.overlays.show_beam_center, "Center")

@@ -20,6 +20,7 @@ mod housekeeping;
 mod inspector;
 mod layout;
 mod menus;
+mod ruler;
 mod theme;
 
 pub struct PumpkinApp {
@@ -156,6 +157,8 @@ pub struct PumpkinApp {
 
     dozor_data: Option<crate::dozor::DozorData>,
     dozor_collapsed: bool,
+
+    ruler: ruler::Ruler,
 
     // Line profile (right-button drag)
     line_profile_start: Option<egui::Pos2>,  // image-space
@@ -307,6 +310,7 @@ impl PumpkinApp {
             mask_editor: Default::default(),
             dozor_data: None,
             dozor_collapsed: false,
+            ruler: Default::default(),
             line_profile_start: None,
             line_profile_end: None,
             line_profile_data: Vec::new(),
@@ -423,6 +427,7 @@ impl PumpkinApp {
 
     fn set_series(&mut self, source: Option<FileSeries>, index: usize) {
         self.cleaner = None;
+        self.ruler.clear();
         if let Some(db) = &mut self.data_browser {
             db.selected = None;
         }
@@ -685,6 +690,7 @@ impl PumpkinApp {
                     ui.label("Tab"); ui.label("Hide / show controls"); ui.end_row();
                     ui.label("Ctrl+P"); ui.label("Play / stop movie (HDF5 / CBF)"); ui.end_row();
                     ui.label("Ctrl+R"); ui.label("Toggle resolution rings"); ui.end_row();
+                    ui.label("Right-drag"); ui.label("Measure distance with Ruler, otherwise Line Profile"); ui.end_row();
                     ui.label("Ctrl+I"); ui.label("Toggle Integral Projection"); ui.end_row();
                     if self.eiger_tools_enabled {
                         ui.label("Ctrl+Z"); ui.label("Undo mask brush stroke"); ui.end_row();
@@ -746,6 +752,9 @@ impl PumpkinApp {
 
     /// Update displayed frame and auto-contrast without touching pending_fit.
     fn display_frame(&mut self, frame: Arc<Frame>) {
+        if self.frame.as_ref().is_some_and(|old| (old.width, old.height) != (frame.width, frame.height)) {
+            self.ruler.clear();
+        }
         // Record the raw file saturation before any user override.
         self.file_saturation_value = Some(frame.saturation_value);
         let sat = self.effective_saturation();
@@ -1243,22 +1252,27 @@ impl PumpkinApp {
             self.paint_status(painter, frame, response.hover_pos());
         }
 
-        // Right-button drag: start or update the line profile.
-        if response.drag_started_by(egui::PointerButton::Secondary) {
-            if let Some(pos) = response.interact_pointer_pos() {
-                let img = self.view.screen_to_image(pos, available.min);
-                self.line_profile_start = Some(img);
-                self.line_profile_end = Some(img);
-                self.line_profile_data.clear();
+        let measuring = self.ruler.enabled && self.mask_return_view.is_none();
+        if measuring {
+            self.ruler.interact(&response, &self.view, frame);
+        } else {
+            // Right-button drag: start or update the line profile.
+            if response.drag_started_by(egui::PointerButton::Secondary) {
+                if let Some(pos) = response.interact_pointer_pos() {
+                    let img = self.view.screen_to_image(pos, available.min);
+                    self.line_profile_start = Some(img);
+                    self.line_profile_end = Some(img);
+                    self.line_profile_data.clear();
+                }
             }
-        }
-        if response.dragged_by(egui::PointerButton::Secondary) {
-            if let Some(pos) = response.interact_pointer_pos() {
-                let img = self.view.screen_to_image(pos, available.min);
-                self.line_profile_end = Some(img);
-                if let Some(start) = self.line_profile_start {
-                    let profile = line_profile::sample(frame, start, img, self.line_profile_width);
-                    self.line_profile_data = profile;
+            if response.dragged_by(egui::PointerButton::Secondary) {
+                if let Some(pos) = response.interact_pointer_pos() {
+                    let img = self.view.screen_to_image(pos, available.min);
+                    self.line_profile_end = Some(img);
+                    if let Some(start) = self.line_profile_start {
+                        let profile = line_profile::sample(frame, start, img, self.line_profile_width);
+                        self.line_profile_data = profile;
+                    }
                 }
             }
         }
@@ -1527,6 +1541,11 @@ impl PumpkinApp {
                     painter.line_segment([egui::pos2(c.x, c.y - arm), egui::pos2(c.x, c.y + arm)], ch_stroke);
                 }
             }
+        }
+
+        if measuring {
+            self.ruler.paint(&painter, &self.view, frame);
+            return;
         }
 
         // Line profile overlay: draw the line and integration band on the viewport.
@@ -1827,7 +1846,7 @@ impl eframe::App for PumpkinApp {
         }
 
         self.show_dialog(ctx);
-        self.show_line_profile_window(ctx);
+        if !self.ruler.enabled { self.show_line_profile_window(ctx); }
 
         if !editing && self.file_series.is_some() && ctx.input_mut(|i| i.consume_shortcut(&goto_shortcut)) {
             self.open_frame_dialog();

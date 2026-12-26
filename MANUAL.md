@@ -294,6 +294,23 @@ without covering the image.
 **Hold Z** to show a magnified view around the cursor with the pixel values.
 Its size is set by `loupe_radius` in the config file (half-width in detector pixels).
 
+### Ruler
+
+Turn on **Ruler** in the toolbar. Hold the **right mouse button** at the first
+point and drag to the second. The dimension line shows the distance in the
+detector plane. It uses the horizontal and vertical pixel sizes from the
+image metadata and displays millimetres (mm) or micrometres (µm). If either
+pixel size is missing or invalid, the label shows pixels (px).
+
+Right-drag a circular endpoint to move it, or start elsewhere to add another
+measurement. Measurements stay anchored as you pan, zoom or browse frames
+of the same size in the series. Expand **Inspector → Overlays → Ruler** to
+see the measurements. With multiple measurements, each number matches the
+label on the image. Click **×** beside a measurement to remove just that one.
+The toolbar’s **Clear** button removes them all. Turning **Ruler**
+off hides the measurements and restores right-drag for line profiles.
+Opening a different dataset clears the measurements.
+
 ### Integral Projection
 
 Open **Inspector → Profiles** or **Image → Profiles** for both measurement tools.
@@ -315,16 +332,19 @@ neighbouring peaks is annotated too.
 
 ## 9. Overlays and resolution rings
 
-Open **Inspector → Overlays** to configure:
+In **Inspector → Overlays**, each group starts collapsed. Click its arrow
+to expand the settings. The checkbox toggles visibility independently.
 
 * **Beam center**: a crosshair at the beam position, with colour and line
   width.
 * **Resolution rings**: circles at chosen d-spacings, with colour, line width
   and label size.
+* **Ruler** lets you adjust the colour, line width, label size and distance
+  between the endpoints and the dimension line.
 
 Toggle the resolution rings quickly with **Ctrl+R**.
 
-Both need the beam geometry (beam centre, detector distance, pixel size and
+The beam center and resolution rings need the beam geometry (beam centre, detector distance, pixel size and
 wavelength or energy) in the file or from the detector. Without it nothing is
 drawn.
 
@@ -471,7 +491,7 @@ recreates them.
 |---|---|
 | Scroll | Zoom |
 | Left-drag | Pan |
-| Right-drag | Line profile |
+| Right-drag | Draw a line profile, or measure and move endpoints with **Ruler** on |
 | Hold F + left-drag | Change contrast |
 | Hover | Pixel value and resolution balloon |
 

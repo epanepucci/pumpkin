@@ -112,7 +112,11 @@ impl PumpkinApp {
         settings_group(ui, |ui| {
             ui.strong("Line Profile");
             indented_settings(ui, |ui| {
-                ui.small("Right-drag on the image to measure.");
+                ui.small(if self.ruler.enabled {
+                    "Turn off Ruler to draw a line profile."
+                } else {
+                    "Right-drag on the image to measure."
+                });
                 ui.horizontal(|ui| {
                     ui.label("Width (px)");
                     let mut width = self.line_profile_width;
@@ -182,6 +186,7 @@ impl PumpkinApp {
             &mut overlays.beam_center_color,
             &mut overlays.beam_center_stroke_width,
             None,
+            |_| {},
         );
         ui.add_space(6.0);
         overlay_group(
@@ -191,7 +196,10 @@ impl PumpkinApp {
             &mut overlays.ring_color,
             &mut overlays.ring_stroke_width,
             Some(&mut overlays.ring_font_scale),
+            |_| {},
         );
+        ui.add_space(6.0);
+        self.ruler.settings(ui, self.frame.as_deref());
     }
 
     fn metadata_section(&self, ui: &mut Ui) {
@@ -430,34 +438,41 @@ fn indented_settings(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
     egui::Frame::new().inner_margin(egui::Margin { left: indent as i8, ..Default::default() }).show(ui, contents);
 }
 
-fn overlay_group(
+pub(super) fn overlay_group(
     ui: &mut Ui,
     title: &str,
     visible: &mut bool,
     color: &mut egui::Color32,
     width: &mut f32,
     font_scale: Option<&mut f32>,
+    extra: impl FnOnce(&mut Ui),
 ) {
     settings_group(ui, |ui| {
-        ui.checkbox(visible, egui::RichText::new(title).strong()).on_hover_text(format!("Show or hide {title}"));
-        indented_settings(ui, |ui| {
-            ui.spacing_mut().slider_width = (ui.available_width() - 120.0).clamp(54.0, 100.0);
-            egui::Grid::new(title).num_columns(2).min_col_width(62.0).show(ui, |ui| {
-                ui.label("Color");
-                ui.color_edit_button_srgba(color).on_hover_text(format!("Change the color of {title}"));
-                ui.end_row();
-                ui.label("Width");
-                ui.add(crate::numeric::slider(width, 0.5..=5.0, "", None, false))
-                    .on_hover_text(format!("Adjust line thickness for {title}"));
-                ui.end_row();
-                if let Some(scale) = font_scale {
-                    ui.label("Font scale");
-                    ui.add(crate::numeric::slider(scale, 0.5..=3.0, "", None, false))
-                        .on_hover_text("Resize resolution labels");
+        let id = ui.make_persistent_id(("overlay_settings", title));
+        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
+            .show_header(ui, |ui| {
+                ui.checkbox(visible, egui::RichText::new(title).strong())
+                    .on_hover_text(format!("Show or hide {title}"));
+            })
+            .body(|ui| {
+                ui.spacing_mut().slider_width = (ui.available_width() - 120.0).clamp(54.0, 100.0);
+                egui::Grid::new(title).num_columns(2).min_col_width(62.0).show(ui, |ui| {
+                    ui.label("Color");
+                    ui.color_edit_button_srgba(color).on_hover_text(format!("Change the color of {title}"));
                     ui.end_row();
-                }
+                    ui.label("Width");
+                    ui.add(crate::numeric::slider(width, 0.5..=5.0, "", None, false))
+                        .on_hover_text(format!("Adjust line thickness for {title}"));
+                    ui.end_row();
+                    if let Some(scale) = font_scale {
+                        ui.label("Font scale");
+                        ui.add(crate::numeric::slider(scale, 0.5..=3.0, "", None, false))
+                            .on_hover_text("Resize the measurement labels");
+                        ui.end_row();
+                    }
+                });
+                extra(ui);
             });
-        });
         color.to_opaque()
     });
 }
