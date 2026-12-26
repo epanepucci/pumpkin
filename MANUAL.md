@@ -111,12 +111,12 @@ click the number next to a slider and type an exact value.
 
 ### Auto contrast
 
-* **Auto on each new frame**: when ticked, the contrast is recomputed for every new frame. The
+* **On new frame**: when ticked, the contrast is recomputed for every new frame. The
   sliders are greyed out while it is on. Ticking is the default.
 * **Full image**: compute the auto contrast once for the current frame.
 * **Visible area**: compute it from only the part of the image currently visible.
   Useful after zooming in on a weak feature.
-* **Auto after pan or zoom**: recompute the region contrast after every pan or zoom.
+* **On pan or zoom**: recompute the region contrast after every pan or zoom.
 
 Auto contrast looks only at valid pixels (not masked, not saturated, not zero)
 and uses percentiles rather than the maximum, so a few hot pixels don't wash
@@ -124,7 +124,8 @@ out the image.
 
 ### Adjusting by hand
 
-* Drag the **Background** and **Foreground** sliders.
+* Adjust **Foreground** in the main contrast panel. Expand **Advanced contrast**
+  to adjust **Background** and **Gamma**.
 * **Hold F and drag the left mouse button sideways over the image** to change
   Foreground without touching the side panel. Dragging right brightens the
   image, dragging left darkens it. This switches off automatic adjustment on new frames. The image does not
@@ -142,6 +143,22 @@ contrast options. The sliders and numeric inputs show the same values.
 
 Under **Advanced contrast**, **Log bins** changes the vertical frequency
 scale and **Bins** sets the number of intensity bins.
+
+### Downsampling
+
+Under **Advanced contrast → Downsampling**, choose how Pumpkin displays
+a frame when several detector pixels share one screen pixel.
+
+- **Preserve peaks** (default) keeps the strongest valid signal in each
+  block. Small reflections stay visible, but noise can also appear brighter.
+- **Balanced** blends 75% of the peak with 25% of the block average.
+- **Average** smooths the background and can dim small reflections.
+- **Nearest** samples a single detector pixel and can skip small reflections.
+
+Block sizes change in powers of two, so brightness can shift as you zoom.
+At 1:1 and above, all modes show the original resolution. Downsampling
+only affects the viewport. Measurements, the magnifier and exports
+continue to use the original frame.
 
 ### Colormap
 

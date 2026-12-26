@@ -1,3 +1,5 @@
+mod downsample;
+pub use downsample::{Downsampling, Pyramid};
 use egui::{Color32, ColorImage, Context, TextureHandle, TextureOptions};
 use rayon::prelude::*;
 

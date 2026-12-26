@@ -29,6 +29,7 @@ pub struct PumpkinApp {
     frame_rx: Option<watch::Receiver<Option<MonitorBatch>>>,
 
     image_texture: ImageTexture,
+    pyramid: crate::image_render::Pyramid,
     /// Incremented every time `self.frame` changes; used as the cache key for
     /// `ImageTexture::update` instead of the raw Arc pointer (which the allocator
     /// can reuse across frames of the same size, causing false cache hits).
@@ -233,6 +234,7 @@ impl PumpkinApp {
             frame_rx: None,
             monitor_status_rx: None,
             image_texture: ImageTexture::default(),
+            pyramid: Default::default(),
             frame_generation: 0,
             view: ViewState::default(),
             contrast,
@@ -292,7 +294,7 @@ impl PumpkinApp {
             show_tooltip: true,
             save_scale: 100,
             copy_scale: 50,
-            visible_only: false,
+            visible_only: true,
             start_time: std::time::Instant::now(),
             splash_folder,
             cleaner: None,
@@ -1289,20 +1291,20 @@ impl PumpkinApp {
             None
         };
 
-        let texture_id = match prefetched_id {
-            Some(id) => id,
-            None => {
-                let Some(t) = self.image_texture.update(
-                    ctx,
-                    frame,
-                    self.frame_generation,
-                    self.tone_params(),
-                ) else {
-                    return;
-                };
-                t.id()
-            }
+        let params = self.tone_params();
+        let scale = self.view.zoom * ctx.pixels_per_point();
+        let reduced = if mask_only || self.cleaner.as_ref().is_some_and(|c| c.needs_original_texture()) {
+            None
+        } else {
+            self.pyramid.texture(ctx, frame, self.frame_generation, params, self.contrast.downsampling, scale)
         };
+        // Avoid uploading the full image while zoomed out unless the loupe needs it.
+        let z_held = ctx.input(|i| i.key_down(egui::Key::Z) && !i.modifiers.command);
+        let mut original = prefetched_id;
+        if original.is_none() && (reduced.is_none() || z_held) {
+            original = self.image_texture.update(ctx, frame, self.frame_generation, params).map(|t| t.id());
+        }
+        let Some(texture_id) = reduced.or(original) else { return };
 
         // Compute where the image should be rendered on screen.
         let image_screen_rect = egui::Rect::from_min_size(
@@ -1442,8 +1444,7 @@ impl PumpkinApp {
         }
 
         // Loupe (magnifying glass): hold Z to see a zoomed region around the cursor.
-        let z_held = ctx.input(|i| i.key_down(egui::Key::Z) && !i.modifiers.command);
-        if z_held {
+        if z_held && let Some(original_id) = original {
             if let Some(hover) = response.hover_pos() {
                 let img_pos = self.view.screen_to_image(hover, available.min);
                 let ix = img_pos.x;
@@ -1496,7 +1497,7 @@ impl PumpkinApp {
                     let loupe_origin = loupe_rect.min;
 
                     painter.rect_filled(loupe_rect, 2.0, egui::Color32::from_rgba_unmultiplied(0, 0, 0, 220));
-                    painter.image(texture_id, loupe_rect, uv, egui::Color32::WHITE);
+                    painter.image(original_id, loupe_rect, uv, egui::Color32::WHITE);
                     if let (Some(id), false) = (mask_texture, mask_only) {
                         painter.image(id, loupe_rect, uv, egui::Color32::WHITE);
                     }
@@ -1817,6 +1818,9 @@ impl eframe::App for PumpkinApp {
         }
 
         if !editing && !ctx.egui_wants_keyboard_input() && ctx.input_mut(|i| i.consume_shortcut(&panel_shortcut)) {
+            // egui queues Tab focus traversal before shortcuts are consumed.
+            // Cancel it so the viewport does not capture the next Tab.
+            ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
             self.show_panel = !self.show_panel;
         }
 

@@ -1,5 +1,5 @@
 use crate::frame::Frame;
-use crate::image_render::Colormap;
+use crate::image_render::{Colormap, Downsampling};
 use crate::viewport::ViewState;
 
 /// Tone-mapping controls.
@@ -9,6 +9,7 @@ pub struct ContrastState {
     pub vmax: f32,
     pub auto: bool,
     pub colormap: Colormap,
+    pub downsampling: Downsampling,
     /// Power-law exponent applied after linear normalisation: t' = t^gamma_correction.
     /// 1.0 = linear (no change); >1.0 darkens background, preserves bright peaks.
     pub gamma_correction: f32,
@@ -23,6 +24,7 @@ impl Default for ContrastState {
             vmax: 1000.0,
             auto: true,
             colormap: Colormap::Inferno,
+            downsampling: Downsampling::default(),
             gamma_correction: 1.0,
             histogram_log: true,
             histogram_bins: 256,

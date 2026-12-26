@@ -1,11 +1,31 @@
 use super::{Cleaner, Painter, Pos2, Rect, Spot, ease, pos2, scale, vec2};
 use egui::{Align2, Color32, FontId, Stroke};
 use std::f32::consts::{PI, TAU};
+use std::hash::{BuildHasher, RandomState};
 
 const ENTRANCE: f32 = 2.;
 const STEP: f32 = 1.1;
 
-const NAMES: [&str; 5] = ["Bragg Major", "Laue Borealis", "Cassiopeia Reciproca", "Ewald Minor", "Debye Australis"];
+const FIGURES_PER_VISIT: usize = 5;
+const NAMES: [&str; 17] = [
+    "Bragg Major",
+    "Laue Borealis",
+    "Cassiopeia Reciproca",
+    "Ewald Minor",
+    "Debye Australis",
+    "Ursa Mosaica",
+    "Patterson's Belt",
+    "Canis Miller",
+    "Alpha Centrosymmetri",
+    "Corona Bravais",
+    "Triclinium Australe",
+    "R-Free Major",
+    "Wilson's Plough",
+    "Beamstop Nebula",
+    "Andromeda Anomala",
+    "The Great Synchrotron Bear",
+    "Cryo Borealis",
+];
 
 pub(super) struct Chart {
     figures: Vec<Figure>,
@@ -34,7 +54,10 @@ impl Chart {
         }
         let mut figures = Vec::new();
         let mut start = ENTRANCE;
-        for (round, name) in NAMES.into_iter().enumerate() {
+        let random = RandomState::new();
+        let mut names = NAMES;
+        names.sort_unstable_by_key(|name| random.hash_one(name));
+        for (round, name) in names.into_iter().take(FIGURES_PER_VISIT).enumerate() {
             let mut stars: Vec<_> = bins.iter().filter_map(|bin| bin.get(round).copied()).collect();
             if stars.len() < 3 {
                 for bin in &bins {
@@ -60,7 +83,7 @@ impl Chart {
                 caption.push_str(&format!("   ·   {w:.4} Å"));
             }
             let finish = start + stars.len() as f32 * STEP;
-            figures.push(Figure { start, finish, last: round + 1 == NAMES.len(), stars, name, caption });
+            figures.push(Figure { start, finish, last: round + 1 == FIGURES_PER_VISIT, stars, name, caption });
             start = finish + 4.;
         }
         Some(Self { figures })
@@ -183,7 +206,10 @@ mod tests {
         let chart = Chart::new(&spots, rect, None).unwrap();
         assert_eq!(chart.figures.len(), 5);
         for (i, figure) in chart.figures.iter().enumerate() {
-            assert_eq!(chart.current(figure.finish + 1.).name, NAMES[i]);
+            assert!(NAMES.contains(&figure.name));
+            assert!(chart.figures[..i].iter().all(|earlier| earlier.name != figure.name));
+            assert_eq!(chart.current(figure.finish + 1.).name, figure.name);
+            assert_eq!(figure.last, i == 4);
             assert_eq!(figure.stars.len(), 7);
             assert!(figure.stars.iter().all(|p| p.y == 100. + i as f32 * 80.));
         }

@@ -4,6 +4,7 @@ use egui::{Color32, Painter, Pos2, Rect, Stroke, TextureId, Ui, pos2, vec2};
 use std::f32::consts::TAU;
 
 mod constellation;
+mod falling;
 mod fishing;
 
 const SCRUB: f32 = 1.35;
@@ -22,12 +23,14 @@ pub(super) enum Act {
     Stage,
     Fishing,
     Constellation,
+    Falling,
 }
 
 enum Scene {
     Constellation(constellation::Chart),
     Stage(Vec<Visit>),
     Fishing(Vec<Spot>),
+    Falling(Vec<Spot>),
 }
 
 pub(super) struct Routine {
@@ -201,6 +204,10 @@ fn draw_stage(p: &Painter, deck: Pos2, top: f32, s: f32) {
 }
 
 impl Routine {
+    pub(super) fn needs_original_texture(&self) -> bool {
+        !matches!(self.scene, Scene::Falling(_))
+    }
+
     pub(super) fn find(app: &PumpkinApp, act: Act) -> Option<Self> {
         let frame = app.frame.as_ref()?;
         let viewport = app.last_viewport_rect;
@@ -217,6 +224,7 @@ impl Routine {
             return None;
         }
         let scene = match act {
+            Act::Falling => Scene::Falling(targets),
             Act::Stage => Scene::Stage(route(targets, viewport)),
             Act::Fishing => Scene::Fishing(fishing::choose(targets, viewport)),
             Act::Constellation => {
@@ -241,6 +249,7 @@ impl Routine {
         }
         let duration = match &self.scene {
             Scene::Constellation(chart) => chart.duration(),
+            Scene::Falling(_) => falling::DURATION,
             Scene::Stage(visits) => visits.last().unwrap().arrival + SCRUB + EXIT + 0.8,
             Scene::Fishing(spots) => fishing::duration(spots.len()),
         };
@@ -262,6 +271,11 @@ impl Routine {
             Scene::Fishing(spots) => {
                 draw_image(image);
                 fishing::paint(actor, &p, spots, texture, app.view.zoom, t);
+                return true;
+            }
+            Scene::Falling(spots) => {
+                draw_image(image);
+                falling::paint(&p, spots, texture, image, app.view.zoom, t);
                 return true;
             }
             Scene::Stage(visits) => visits,

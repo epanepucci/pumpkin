@@ -27,19 +27,14 @@ impl PumpkinApp {
                 self.adjust_contrast(true);
             }
         });
-        ui.checkbox(&mut self.contrast.auto, "Auto on each new frame")
-            .on_hover_text("Recalculate contrast whenever a new frame loads");
-        ui.checkbox(&mut self.auto_region, "Auto after pan or zoom")
-            .on_hover_text("Use the visible area after navigating the image");
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.contrast.auto, "On new frame")
+                .on_hover_text("Recalculate contrast whenever a new frame loads");
+            ui.checkbox(&mut self.auto_region, "On pan or zoom")
+                .on_hover_text("Use the visible area after navigating the image");
+        });
         ui.add_space(4.0);
         let frame_max = self.effective_saturation() as f32;
-        let vmin_max = (self.contrast.vmax - 1.0).clamp(0.0, frame_max);
-        ui.add_enabled(
-            !self.contrast.auto,
-            crate::numeric::slider(&mut self.contrast.vmin, 0.0..=vmin_max, "Background", Some(0.1), true),
-        )
-        .on_disabled_hover_text("Turn off Auto on each new frame to adjust contrast manually")
-        .on_hover_text("Pixel value mapped to the darkest colour (black point)");
         ui.add_enabled(
             !self.contrast.auto,
             crate::numeric::slider(
@@ -50,10 +45,8 @@ impl PumpkinApp {
                 true,
             ),
         )
-        .on_disabled_hover_text("Turn off Auto on each new frame to adjust contrast manually")
+        .on_disabled_hover_text("Turn off “On new frame” to adjust contrast manually")
         .on_hover_text("Pixel value mapped to the brightest colour (white point); capped by the saturation threshold");
-        ui.add(crate::numeric::slider(&mut self.contrast.gamma_correction, 1.0..=10.0, "Gamma", Some(0.1), false))
-            .on_hover_text("Gamma correction applied after the colormap");
 
         egui::ComboBox::from_label("Colormap")
             .selected_text(self.contrast.colormap.label())
@@ -147,6 +140,25 @@ impl PumpkinApp {
     }
 
     fn advanced_contrast(&mut self, ui: &mut Ui) {
+        let frame_max = self.effective_saturation() as f32;
+        let vmin_max = (self.contrast.vmax - 1.0).clamp(0.0, frame_max);
+        ui.add_enabled(
+            !self.contrast.auto,
+            crate::numeric::slider(&mut self.contrast.vmin, 0.0..=vmin_max, "Background", Some(0.1), true),
+        )
+        .on_disabled_hover_text("Turn off “On new frame” to adjust contrast manually")
+        .on_hover_text("Pixel value mapped to the darkest colour (black point)");
+        ui.add(crate::numeric::slider(&mut self.contrast.gamma_correction, 1.0..=10.0, "Gamma", Some(0.1), false))
+            .on_hover_text("Gamma correction applied after the colormap");
+        ui.collapsing("Downsampling", |ui| {
+            let mode = &mut self.contrast.downsampling;
+            egui::ComboBox::from_id_salt("downsampling").selected_text(mode.label()).show_ui(ui, |ui| {
+                for option in crate::image_render::Downsampling::ALL {
+                    ui.selectable_value(mode, option, option.label()).on_hover_text(option.hint());
+                }
+            });
+            ui.small(mode.hint());
+        });
         // Saturation override
         let sat_changed = ui
             .horizontal(|ui| {

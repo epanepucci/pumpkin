@@ -48,11 +48,12 @@ impl Cleaner {
             }
         }
         // Only scan the frame for routines that need diffraction spots.
-        let spots = match RandomState::new().hash_one(()) % 4 {
+        let spots = match RandomState::new().hash_one(()) % 5 {
             0 => None,
             1 => spots::Routine::find(app, spots::Act::Stage),
             2 => spots::Routine::find(app, spots::Act::Fishing),
-            _ => spots::Routine::find(app, spots::Act::Constellation),
+            3 => spots::Routine::find(app, spots::Act::Constellation),
+            _ => spots::Routine::find(app, spots::Act::Falling),
         };
         Some(Self {
             spots,
@@ -63,6 +64,10 @@ impl Cleaner {
 
     pub(super) fn uses_spots(&self) -> bool {
         self.spots.is_some()
+    }
+
+    pub(super) fn needs_original_texture(&self) -> bool {
+        self.spots.as_ref().is_some_and(spots::Routine::needs_original_texture)
     }
 
     pub(super) fn paint_spots(&self, ui: &Ui, texture: egui::TextureId, image: Rect, app: &PumpkinApp) -> bool {

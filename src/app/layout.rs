@@ -539,6 +539,31 @@ mod tests {
     }
 
     #[test]
+    fn tab_repeatedly_hides_and_restores_controls() {
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut run = |app: &mut PumpkinApp, events| {
+            let _ = crate::run_test_ui(&ctx, egui::RawInput { events, ..Default::default() }, |root| {
+                app.ui(root, &mut frame);
+            });
+        };
+        run(&mut app, vec![]);
+        for visible in [false, true, false, true] {
+            for pressed in [true, false] {
+                run(&mut app, vec![egui::Event::Key {
+                    key: egui::Key::Tab,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: Default::default(),
+                }]);
+            }
+            assert_eq!(app.show_panel, visible);
+        }
+    }
+
+    #[test]
     fn cbf_navigation_uses_image_numbers_and_preserves_the_selected_file() {
         use crate::cbf_loader::tests::make_cbf;
         let dir = std::env::temp_dir().join(format!("pumpkin-play-{}", std::process::id()));
