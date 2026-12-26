@@ -3,6 +3,7 @@ use crate::{frame::Frame, viewport::ViewState};
 use egui::{Color32, Painter, Pos2, Rect, Stroke, TextureId, Ui, pos2, vec2};
 use std::f32::consts::TAU;
 
+mod climbing;
 mod constellation;
 mod falling;
 mod fishing;
@@ -24,6 +25,7 @@ pub(super) enum Act {
     Fishing,
     Constellation,
     Falling,
+    Climbing,
 }
 
 enum Scene {
@@ -31,6 +33,7 @@ enum Scene {
     Stage(Vec<Visit>),
     Fishing(Vec<Spot>),
     Falling(Vec<Spot>),
+    Climbing(climbing::Climb),
 }
 
 pub(super) struct Routine {
@@ -205,7 +208,7 @@ fn draw_stage(p: &Painter, deck: Pos2, top: f32, s: f32) {
 
 impl Routine {
     pub(super) fn needs_original_texture(&self) -> bool {
-        !matches!(self.scene, Scene::Falling(_))
+        !matches!(self.scene, Scene::Falling(_) | Scene::Climbing(_))
     }
 
     pub(super) fn find(app: &PumpkinApp, act: Act) -> Option<Self> {
@@ -224,6 +227,7 @@ impl Routine {
             return None;
         }
         let scene = match act {
+            Act::Climbing => Scene::Climbing(climbing::Climb::new(&targets, viewport)),
             Act::Falling => Scene::Falling(targets),
             Act::Stage => Scene::Stage(route(targets, viewport)),
             Act::Fishing => Scene::Fishing(fishing::choose(targets, viewport)),
@@ -249,6 +253,7 @@ impl Routine {
         }
         let duration = match &self.scene {
             Scene::Constellation(chart) => chart.duration(),
+            Scene::Climbing(climb) => climb.duration(),
             Scene::Falling(_) => falling::DURATION,
             Scene::Stage(visits) => visits.last().unwrap().arrival + SCRUB + EXIT + 0.8,
             Scene::Fishing(spots) => fishing::duration(spots.len()),
@@ -271,6 +276,11 @@ impl Routine {
             Scene::Fishing(spots) => {
                 draw_image(image);
                 fishing::paint(actor, &p, spots, texture, app.view.zoom, t);
+                return true;
+            }
+            Scene::Climbing(climb) => {
+                draw_image(image);
+                climb.paint(actor, &p, t);
                 return true;
             }
             Scene::Falling(spots) => {
