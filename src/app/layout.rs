@@ -229,7 +229,7 @@ impl PumpkinApp {
                     .on_hover_text("Show resolution rings around the beam center");
                 ui.toggle_value(&mut self.overlays.show_beam_center, "Center")
                     .on_hover_text("Mark the beam center with a crosshair");
-                ui.toggle_value(&mut self.overlays.show_projections, "Profiles")
+                ui.toggle_value(&mut self.overlays.show_projections, "Integral Projection")
                     .on_hover_text("Plot row and column intensities for the visible area (Ctrl+I)");
             })
             .response
@@ -304,8 +304,8 @@ impl PumpkinApp {
                     let text = if grouping == 1 { format!("Frame {index}") } else { format!("Frames {index}–{end}") };
                     ui.label(format!("{text}  /  {total} total")).on_hover_text("Frame indices start at 0");
                     timeline_group(ui, GROUPING, |ui| {
-                        ui.label("Group");
-                        ui.add(egui::DragValue::new(&mut grouping).range(1..=total).speed(0.1)).on_hover_text(
+                        ui.label("Grouping");
+                        ui.add(crate::numeric::entry(&mut grouping, 1..=total)).on_hover_text(
                             "Sum consecutive frames into one image. Set to 1 to view individual frames.",
                         );
                     });
@@ -324,8 +324,9 @@ impl PumpkinApp {
                     })
                     .on_disabled_hover_text("Disconnect from the detector to play a file")
                     .clicked();
-                ui.add(egui::DragValue::new(&mut self.movie_fps).range(0.5..=60.0).speed(0.1).suffix(" fps"))
+                ui.add(crate::numeric::entry(&mut self.movie_fps, 0.5..=60.0))
                     .on_hover_text("Set playback speed in frames per second");
+                ui.label("fps");
             });
             if self.dozor_data.is_some() {
                 let mut visible = !self.dozor_collapsed;
@@ -448,8 +449,8 @@ fn jump_control(ui: &mut Ui, frames: &mut usize, pos: &mut usize, total: usize, 
     {
         *pos = back;
     }
-    ui.add(egui::DragValue::new(frames).range(1..=usize::MAX).speed(0.25))
-        .on_hover_text("Frames per jump (Page Up or Page Down). Click to type or drag to adjust.");
+    ui.add(crate::numeric::entry(frames, 1..=usize::MAX))
+        .on_hover_text("Frames per jump (Page Up or Page Down). Type a number and press Enter.");
     let next = page_target(*pos, total, group, *frames, true);
     if ui
         .add_enabled(*pos != next, Button::new("▶▶"))
@@ -571,6 +572,43 @@ mod tests {
 
     fn press(pos: egui::Pos2, pressed: bool) -> egui::Event {
         egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }
+    }
+
+    #[test]
+    fn profile_width_edit_resamples_an_existing_line() {
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        let frame = crate::cbf_loader::decode_cbf(&crate::cbf_loader::tests::make_cbf(3, 3, &[1; 9])).unwrap();
+        app.on_new_frame(std::sync::Arc::new(frame));
+        app.line_profile_start = Some(egui::pos2(0., 1.));
+        app.line_profile_end = Some(egui::pos2(2., 1.));
+        app.line_profile_data = vec![3.; 3];
+        let mut run = |events| {
+            crate::run_test_ui(&ctx, egui::RawInput { events, ..Default::default() }, |ui| {
+                app.profile_settings(ui);
+            })
+        };
+        let output = run(vec![]);
+        let point = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) if t.galley.text() == "3" => Some(t.visual_bounding_rect().center()),
+                _ => None,
+            })
+            .unwrap();
+        run(vec![egui::Event::PointerMoved(point), press(point, true)]);
+        run(vec![press(point, false)]);
+        run(vec![egui::Event::Text("1".into())]);
+        run(vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        }]);
+        assert_eq!(app.line_profile_width, 1);
+        assert_eq!(app.line_profile_data, vec![1.; 3]);
     }
 
     #[test]

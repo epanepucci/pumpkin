@@ -379,7 +379,7 @@ impl MaskEditor {
             ui.separator();
             ui.heading("Brush");
             ui.add_enabled_ui(idle, |ui| {
-                ui.add(egui::Slider::new(&mut self.brush_size, 1..=MAX_BRUSH).logarithmic(true).text("Brush (px)")).on_hover_text("Set the brush size in detector pixels");
+                ui.add(crate::numeric::slider(&mut self.brush_size, 1..=MAX_BRUSH, "Brush (px)", None, true)).on_hover_text("Set the brush size in detector pixels");
                 egui::ComboBox::from_label("Mark as")
                     .selected_text(CLASSES[self.class].1)
                     .show_ui(ui, |ui| {

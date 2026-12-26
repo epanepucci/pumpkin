@@ -6,7 +6,6 @@ pub(super) enum Dialog {
     Export,
     Connection,
     Preferences,
-    LineProfile,
 }
 
 impl PumpkinApp {
@@ -16,7 +15,6 @@ impl PumpkinApp {
             Dialog::Export => "Export settings",
             Dialog::Connection => "Detector connection",
             Dialog::Preferences => "Preferences",
-            Dialog::LineProfile => "Line profile settings",
         };
         let mut open = true;
         egui::Window::new(title).open(&mut open).collapsible(false).default_width(340.0).vscroll(true).show(
@@ -35,12 +33,12 @@ impl PumpkinApp {
             Dialog::Export => {
                 ui.horizontal(|ui| {
                     ui.label("Save scaling factor:");
-                    ui.add(egui::Slider::new(&mut self.save_scale, 10..=100).step_by(10.0).suffix("%"))
+                    ui.add(crate::numeric::slider(&mut self.save_scale, 10..=100, "%", Some(10.), false))
                         .on_hover_text("Set the PNG dimensions as a percentage of the original size");
                 });
                 ui.horizontal(|ui| {
                     ui.label("Copy scaling factor:");
-                    ui.add(egui::Slider::new(&mut self.copy_scale, 10..=100).step_by(10.0).suffix("%"))
+                    ui.add(crate::numeric::slider(&mut self.copy_scale, 10..=100, "%", Some(10.), false))
                         .on_hover_text("Set the clipboard image dimensions as a percentage of the original size");
                 });
                 ui.checkbox(&mut self.visible_only, "Only visible pixels")
@@ -75,7 +73,7 @@ impl PumpkinApp {
                 ui.heading("Viewport");
                 egui::Grid::new("viewport_grid").num_columns(2).show(ui, |ui| {
                     ui.label("Zoom speed");
-                    ui.add(egui::Slider::new(&mut self.zoom_speed, 0.001..=0.1).step_by(0.001).fixed_decimals(3))
+                    ui.add(crate::numeric::slider(&mut self.zoom_speed, 0.001..=0.1, "", Some(0.001), false))
                         .on_hover_text("Higher values zoom faster with the mouse wheel");
                     ui.end_row();
                 });
@@ -85,13 +83,10 @@ impl PumpkinApp {
                     let mut max = db.recent_max();
                     ui.horizontal(|ui| {
                         ui.label("Recent scans kept:");
-                        if ui
-                            .add(egui::DragValue::new(&mut max).range(0..=200))
-                            .on_hover_text(
-                                "Older entries are dropped from the list and from disk (config: recent_monitored_max)",
-                            )
-                            .changed()
-                        {
+                        ui.add(crate::numeric::entry(&mut max, 0..=200)).on_hover_text(
+                            "Older entries are dropped from the list and from disk (config: recent_monitored_max)",
+                        );
+                        if max != db.recent_max() {
                             db.set_recent_max(max);
                         }
                     });
@@ -114,27 +109,18 @@ impl PumpkinApp {
                         .on_hover_text("Path to the file that receives JSON commands");
                     ui.end_row();
                     ui.label("Interval");
-                    let interval_resp = ui
-                        .add(
-                            egui::DragValue::new(&mut self.commands_file_poll_interval_ms)
-                                .speed(50.0)
-                                .range(50..=60_000)
-                                .suffix(" ms"),
-                        )
-                        .on_hover_text("Time between checks for new commands");
+                    let old_interval = self.commands_file_poll_interval_ms;
+                    ui.horizontal(|ui| {
+                        ui.add(crate::numeric::entry(&mut self.commands_file_poll_interval_ms, 50..=60_000))
+                            .on_hover_text("Time between checks for new commands");
+                        ui.label("ms");
+                    });
                     ui.end_row();
-                    if (path_resp.lost_focus() || interval_resp.changed()) && self.commands_file_enabled {
+                    if (path_resp.lost_focus() || old_interval != self.commands_file_poll_interval_ms)
+                        && self.commands_file_enabled
+                    {
                         self.restart_commands_file_watcher();
                     }
-                });
-            }
-            Dialog::LineProfile => {
-                ui.label("Right-drag on the image to measure a line.");
-                egui::Grid::new("line_profile_grid").num_columns(2).show(ui, |ui| {
-                    ui.label("Width");
-                    ui.add(egui::DragValue::new(&mut self.line_profile_width).range(1u32..=200).suffix(" px"))
-                        .on_hover_text("Width of the strip sampled along the measurement line");
-                    ui.end_row();
                 });
             }
         }
@@ -207,8 +193,7 @@ impl PumpkinApp {
                 ui.checkbox(&mut self.contrast.auto, "Auto on each new frame")
                     .on_hover_text("Recalculate contrast whenever a new frame loads");
                 ui.menu_button("Overlays", |ui| self.overlay_settings(ui));
-                ui.checkbox(&mut self.overlays.show_projections, "Intensity profiles")
-                    .on_hover_text("Plot row and column intensities for the visible area (Ctrl+I)");
+                ui.menu_button("Profiles", |ui| self.profile_settings(ui));
                 ui.checkbox(&mut self.show_tooltip, "Pixel tooltip")
                     .on_hover_text("Show pixel coordinates and intensity under the pointer");
             });
@@ -230,9 +215,6 @@ impl PumpkinApp {
                 }
             });
             ui.menu_button("Tools", |ui| {
-                if item(ui, "Line profile…", "", true) {
-                    self.dialog = Some(Dialog::LineProfile);
-                }
                 if self.eiger_tools_enabled && item(ui, "Pixel mask editor…", "", true) {
                     self.enter_mask_editor();
                 }

@@ -60,9 +60,9 @@ The menu bar groups commands by task.
 
 * **File** opens files, saves PNGs, copies images and sets export options.
 * **View** controls panels, the Dozor chart, zoom and fullscreen.
-* **Image** provides frame selection, contrast, overlays and the pixel tooltip.
+* **Image** provides frame selection, contrast, overlays, profiles and the pixel tooltip.
 * **Detector** connects to the DCU and controls live monitoring.
-* **Tools** contains line profile settings, the optional pixel mask editor and Preferences.
+* **Tools** contains the optional pixel mask editor and Preferences.
 * **Help** lists shortcuts, the application version and uptime. Press **?** to open it.
 
 Press **F11** for fullscreen (and again to leave it).
@@ -245,7 +245,7 @@ browser.
 For a multi-frame HDF5 or CBF series, the bottom timeline shows:
 
 * the number of frames,
-* **Group** (HDF5 only): sum this many consecutive frames into one displayed image
+* **Grouping** (HDF5 only): sum this many consecutive frames into one displayed image
   (useful for weak data). The frame index always snaps to a multiple of the
   grouping,
 * a **slider** to scrub through the series,
@@ -255,7 +255,8 @@ For a multi-frame HDF5 or CBF series, the bottom timeline shows:
 viewport. **Ctrl+G** opens a small box to jump to a frame number. HDF5 indices start at zero.
 
 **▶▶** or **Page Down** jumps forward. **◀◀** or **Page Up** jumps back. Click the **Jump**
-value in the bottom timeline to type a frame count, or drag to adjust it.
+field in the bottom timeline and type a frame count. Press **Enter** or click
+elsewhere to apply it. Press **Esc** to cancel the edit.
 The default is 10 frames. The value applies to files and detector history
 for this session. Jumps count available frames, skip gaps and stop at the
 ends. With HDF5 grouping, the jump rounds up to a whole number of groups.
@@ -293,7 +294,14 @@ without covering the image.
 **Hold Z** to show a magnified view around the cursor with the pixel values.
 Its size is set by `loupe_radius` in the config file (half-width in detector pixels).
 
-### Line profile
+### Integral Projection
+
+Open **Inspector → Profiles** or **Image → Profiles** for both measurement tools.
+Toggle **Integral Projection** with **Ctrl+I** or the toolbar button. The plots
+below and to the right of the image sum the visible columns and rows. You can
+switch to a logarithmic scale or show the mean instead of the sum.
+
+### Line Profile
 
 Drag with the **right** mouse button across the image. A **Line Profile**
 window shows the summed intensity along the line. Peaks are marked and, where
@@ -301,7 +309,8 @@ the geometry is known, labelled with their d-spacing; the spacing between
 neighbouring peaks is annotated too.
 
 * The profile is summed across a band; set its width in
-  **Tools → Line profile… → Width** (1 to 200 pixels).
+  **Inspector → Profiles → Line Profile → Width** (1 to 200 pixels). Changing
+  the width updates the current measurement.
 * Close the window (or press **Esc**) to remove the line.
 
 ## 9. Overlays and resolution rings
@@ -442,6 +451,7 @@ recreates them.
 | **Ctrl+S** | Save the current view as PNG |
 | **Ctrl+0** | Fit image to the viewport |
 | **Ctrl+1** | Zoom to 1:1 |
+| **Ctrl+I** | Toggle Integral Projection |
 | **Ctrl+P** | Play / stop movie (HDF5 or CBF) |
 | **Ctrl+R** | Show / hide resolution rings |
 | **Ctrl+Q** | Quit |

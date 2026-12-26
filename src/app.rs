@@ -685,7 +685,7 @@ impl PumpkinApp {
                     ui.label("Tab"); ui.label("Hide / show controls"); ui.end_row();
                     ui.label("Ctrl+P"); ui.label("Play / stop movie (HDF5 / CBF)"); ui.end_row();
                     ui.label("Ctrl+R"); ui.label("Toggle resolution rings"); ui.end_row();
-                    ui.label("Ctrl+I"); ui.label("Toggle intensity profiles"); ui.end_row();
+                    ui.label("Ctrl+I"); ui.label("Toggle Integral Projection"); ui.end_row();
                     if self.eiger_tools_enabled {
                         ui.label("Ctrl+Z"); ui.label("Undo mask brush stroke"); ui.end_row();
                         ui.label("Ctrl+Shift+Z"); ui.label("Redo mask brush stroke"); ui.end_row();
@@ -1797,7 +1797,7 @@ impl eframe::App for PumpkinApp {
             self.show_help = !self.show_help;
         }
 
-        if !editing && ctx.input_mut(|i| i.consume_shortcut(&panel_shortcut)) {
+        if !editing && !ctx.egui_wants_keyboard_input() && ctx.input_mut(|i| i.consume_shortcut(&panel_shortcut)) {
             self.show_panel = !self.show_panel;
         }
 
@@ -1886,7 +1886,7 @@ impl eframe::App for PumpkinApp {
             let grouping = self.hdf5_grouping.max(1);
             let old_index = self.frame_index;
 
-            if !editing && mouse_over_viewport {
+            if !editing && mouse_over_viewport && !ctx.egui_wants_keyboard_input() {
                 if ctx.input_mut(|i| i.consume_shortcut(&previous_image_shortcut)) && self.frame_index >= grouping {
                     self.frame_index -= grouping;
                 }

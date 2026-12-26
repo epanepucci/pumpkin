@@ -36,25 +36,23 @@ impl PumpkinApp {
         let vmin_max = (self.contrast.vmax - 1.0).clamp(0.0, frame_max);
         ui.add_enabled(
             !self.contrast.auto,
-            egui::Slider::new(&mut self.contrast.vmin, 0.0..=vmin_max)
-                .logarithmic(true)
-                .smallest_positive(1.0)
-                .fixed_decimals(1)
-                .text("Background"),
+            crate::numeric::slider(&mut self.contrast.vmin, 0.0..=vmin_max, "Background", Some(0.1), true),
         )
         .on_disabled_hover_text("Turn off Auto on each new frame to adjust contrast manually")
         .on_hover_text("Pixel value mapped to the darkest colour (black point)");
         ui.add_enabled(
             !self.contrast.auto,
-            egui::Slider::new(&mut self.contrast.vmax, (self.contrast.vmin + 1.0).min(frame_max)..=frame_max)
-                .logarithmic(true)
-                .smallest_positive(1.0)
-                .fixed_decimals(1)
-                .text("Foreground"),
+            crate::numeric::slider(
+                &mut self.contrast.vmax,
+                (self.contrast.vmin + 1.0).min(frame_max)..=frame_max,
+                "Foreground",
+                Some(0.1),
+                true,
+            ),
         )
         .on_disabled_hover_text("Turn off Auto on each new frame to adjust contrast manually")
         .on_hover_text("Pixel value mapped to the brightest colour (white point); capped by the saturation threshold");
-        ui.add(egui::Slider::new(&mut self.contrast.gamma_correction, 1.0..=10.0).step_by(0.1).text("Gamma"))
+        ui.add(crate::numeric::slider(&mut self.contrast.gamma_correction, 1.0..=10.0, "Gamma", Some(0.1), false))
             .on_hover_text("Gamma correction applied after the colormap");
 
         egui::ComboBox::from_label("Colormap")
@@ -94,15 +92,44 @@ impl PumpkinApp {
         ui.collapsing("Advanced contrast", |ui| self.advanced_contrast(ui));
         ui.separator();
         ui.collapsing("Overlays", |ui| self.overlay_settings(ui));
-        ui.collapsing("Intensity profiles", |ui| {
-            ui.checkbox(&mut self.overlays.show_projections, "Show profiles")
-                .on_hover_text("Plot column and row intensities for the visible region (Ctrl+I)");
-            ui.checkbox(&mut self.overlays.projections_log, "Logarithmic scale")
-                .on_hover_text("Make weak peaks easier to see alongside strong peaks");
-            ui.checkbox(&mut self.overlays.projections_mean, "Show mean instead of sum")
-                .on_hover_text("Average the visible intensities in each row and column");
-        });
+        ui.collapsing("Profiles", |ui| self.profile_settings(ui));
         self.metadata_section(ui);
+    }
+
+    pub(super) fn profile_settings(&mut self, ui: &mut Ui) {
+        settings_group(ui, |ui| {
+            ui.checkbox(&mut self.overlays.show_projections, egui::RichText::new("Integral Projection").strong())
+                .on_hover_text("Plot row and column intensities for the visible area (Ctrl+I)");
+            indented_settings(ui, |ui| {
+                ui.checkbox(&mut self.overlays.projections_log, "Logarithmic scale")
+                    .on_hover_text("Make weak peaks easier to see alongside strong peaks");
+                ui.checkbox(&mut self.overlays.projections_mean, "Show mean instead of sum")
+                    .on_hover_text("Average the visible intensities in each row and column");
+            });
+            egui::Color32::from_rgb(255, 190, 60)
+        });
+        ui.add_space(6.);
+        settings_group(ui, |ui| {
+            ui.strong("Line Profile");
+            indented_settings(ui, |ui| {
+                ui.small("Right-drag on the image to measure.");
+                ui.horizontal(|ui| {
+                    ui.label("Width (px)");
+                    let mut width = self.line_profile_width;
+                    ui.add(crate::numeric::entry(&mut width, 1..=200))
+                        .on_hover_text("Sum intensities across a band 1 to 200 pixels wide");
+                    if width != self.line_profile_width {
+                        self.line_profile_width = width;
+                        if let (Some(frame), Some(start), Some(end)) =
+                            (self.frame.as_deref(), self.line_profile_start, self.line_profile_end)
+                        {
+                            self.line_profile_data = crate::line_profile::sample(frame, start, end, width);
+                        }
+                    }
+                });
+            });
+            egui::Color32::from_rgb(100, 210, 255)
+        });
     }
 
     pub(super) fn adjust_contrast(&mut self, visible: bool) {
@@ -125,7 +152,7 @@ impl PumpkinApp {
                 );
                 ui.add_enabled(
                     self.saturation_override_enabled,
-                    egui::DragValue::new(&mut self.saturation_override_value).range(1..=u16::MAX),
+                    crate::numeric::entry(&mut self.saturation_override_value, 1..=u16::MAX),
                 )
                 .on_disabled_hover_text("Enable Force saturation to set a custom threshold")
                 .on_hover_text("Saturation threshold (counts); pixels at or above this render as black");
@@ -142,7 +169,7 @@ impl PumpkinApp {
 
         ui.checkbox(&mut self.contrast.histogram_log, "Log bins")
             .on_hover_text("Scale histogram bar heights logarithmically (display only, does not affect the image)");
-        ui.add(egui::Slider::new(&mut self.contrast.histogram_bins, 32..=512).step_by(32.0).text("Bins"))
+        ui.add(crate::numeric::slider(&mut self.contrast.histogram_bins, 32..=512, "Bins", Some(32.), false))
             .on_hover_text("Number of histogram bins");
     }
 
@@ -392,6 +419,17 @@ fn metadata_groups(frame: &crate::frame::Frame) -> Vec<MetadataGroup> {
         .collect()
 }
 
+fn settings_group(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> egui::Color32) {
+    let group = egui::Frame::new().inner_margin(egui::Margin { left: 11, ..Default::default() }).show(ui, contents);
+    let rect = group.response.rect;
+    ui.painter().vline(rect.left() + 1.5, rect.y_range(), egui::Stroke::new(3.0, group.inner));
+}
+
+fn indented_settings(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
+    let indent = ui.spacing().icon_width + ui.spacing().icon_spacing;
+    egui::Frame::new().inner_margin(egui::Margin { left: indent as i8, ..Default::default() }).show(ui, contents);
+}
+
 fn overlay_group(
     ui: &mut Ui,
     title: &str,
@@ -400,28 +438,28 @@ fn overlay_group(
     width: &mut f32,
     font_scale: Option<&mut f32>,
 ) {
-    let group = egui::Frame::new().inner_margin(egui::Margin { left: 11, ..Default::default() }).show(ui, |ui| {
+    settings_group(ui, |ui| {
         ui.checkbox(visible, egui::RichText::new(title).strong()).on_hover_text(format!("Show or hide {title}"));
-        let indent = ui.spacing().icon_width + ui.spacing().icon_spacing;
-        egui::Frame::new().inner_margin(egui::Margin { left: indent as i8, ..Default::default() }).show(ui, |ui| {
+        indented_settings(ui, |ui| {
             ui.spacing_mut().slider_width = (ui.available_width() - 120.0).clamp(54.0, 100.0);
             egui::Grid::new(title).num_columns(2).min_col_width(62.0).show(ui, |ui| {
                 ui.label("Color");
                 ui.color_edit_button_srgba(color).on_hover_text(format!("Change the color of {title}"));
                 ui.end_row();
                 ui.label("Width");
-                ui.add(egui::Slider::new(width, 0.5..=5.0)).on_hover_text(format!("Adjust line thickness for {title}"));
+                ui.add(crate::numeric::slider(width, 0.5..=5.0, "", None, false))
+                    .on_hover_text(format!("Adjust line thickness for {title}"));
                 ui.end_row();
                 if let Some(scale) = font_scale {
                     ui.label("Font scale");
-                    ui.add(egui::Slider::new(scale, 0.5..=3.0)).on_hover_text("Resize resolution labels");
+                    ui.add(crate::numeric::slider(scale, 0.5..=3.0, "", None, false))
+                        .on_hover_text("Resize resolution labels");
                     ui.end_row();
                 }
             });
         });
+        color.to_opaque()
     });
-    let rect = group.response.rect;
-    ui.painter().vline(rect.left() + 1.5, rect.y_range(), egui::Stroke::new(3.0_f32, color.to_opaque()));
 }
 
 #[cfg(test)]

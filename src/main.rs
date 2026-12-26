@@ -18,6 +18,7 @@ mod mask_editor;
 mod projections;
 mod monitor;
 mod monitor_prefetch;
+mod numeric;
 mod recent_files;
 mod remote;
 mod text;
