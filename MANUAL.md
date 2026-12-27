@@ -269,14 +269,48 @@ For a multi-frame HDF5 or CBF series, the bottom timeline shows:
 * buttons: **|◀** first, **◀** previous, **▶** next, **▶|** last.
 
 **Left / Right arrow keys** step through frames when the mouse is over the
-viewport. **Ctrl+G** opens a small box to jump to a frame number. HDF5 indices start at zero.
+viewport. Hover over the slider to preview the frame and its **start
+angle** without loading the image. For grouped images the tooltip shows
+the frame range and the first frame’s start angle, for example
+**Frames 420–429 · ω 42.00°**.
 
-**▶▶** or **Page Down** jumps forward. **◀◀** or **Page Up** jumps back. Click the **Jump**
-field in the bottom timeline and type a frame count. Press **Enter** or click
-elsewhere to apply it. Press **Esc** to cancel the edit.
-The default is 10 frames. The value applies to files and detector history
-for this session. Jumps count available frames, skip gaps and stop at the
-ends. With HDF5 grouping, the jump rounds up to a whole number of groups.
+### Go to a frame or angle
+
+Press **Ctrl+G**, or click the frame number or angle on the timeline. The
+dialog previews the destination before you press **Enter** or click **Go**.
+**Esc** cancels. In **Frame** mode you can use these shortcuts.
+
+| Input | Destination |
+|---|---|
+| `423` | HDF5 frame index 423 (zero-based) or CBF filename number 423 |
+| `42.3d` or `42.3°` | Image covering 42.3 degrees |
+| `+100` or `-10` | Move forward or back by available images |
+| `+90d` or `-10d` | Add or subtract degrees from the current start angle |
+
+In **Angle** mode, enter an absolute angle, including negative values.
+Angles are not wrapped at 360°. At a boundary the image starting at that
+angle wins. For repeated sweeps Pumpkin prefers the closest occurrence
+to the current frame. If grouping is active, the destination is the
+group containing the matched frame.
+
+### Paging
+
+**▶▶** or **Page Down** jumps forward. **◀◀** or **Page Up** jumps back.
+Choose **Frames** or **Degrees** on a rotation timeline, then edit the
+jump size. Press **Enter** or click elsewhere to apply it. **Esc** cancels
+the edit. The defaults are 10 frames and 90 degrees.
+
+Frame jumps count available images, skipping gaps and rounding up to whole
+groups. Degree jumps follow acquisition order, including reverse rotations,
+and select the nearest group start by angular travel. They move at least
+one group when possible. Both modes stop at the ends of the series.
+Detector history and datasets without usable rotation data use frame jumps.
+
+Pumpkin reads HDF5 rotation arrays from the goniometer or transformations
+group. For CBF it uses the header start angle and increment. For series
+longer than 32 files it checks a sample of headers and estimates angles
+from image numbers when the increment is consistent. If those headers
+disagree, angle controls become available after background indexing.
 
 Frames are read in the background, so the window stays responsive. The next
 frame is read ahead of time, which makes stepping forward feel instant.
@@ -569,7 +603,7 @@ recreates them.
 | Key | Action |
 |---|---|
 | **Ctrl+O** | Open an HDF5 master, data file or CBF file |
-| **Ctrl+G** | Go to a frame number |
+| **Ctrl+G** | Go to a frame number or angle |
 | **Ctrl+S** | Save the current view as PNG |
 | **Ctrl+0** | Fit image to the viewport |
 | **Ctrl+1** | Zoom to 1:1 |
@@ -578,7 +612,7 @@ recreates them.
 | **Ctrl+R** | Show / hide resolution rings |
 | **Ctrl+Q** | Quit |
 | **← / →** | Previous / next frame (mouse over the image) |
-| **Page Up / Page Down** | Jump backward / forward by the configured frame count |
+| **Page Up / Page Down** | Jump backward / forward by frames or degrees |
 | **Tab** | Hide / show controls outside the mask editor |
 | **Ctrl+Z / Ctrl+Shift+Z** | Undo / redo a mask stroke |
 | **F11** | Fullscreen |
