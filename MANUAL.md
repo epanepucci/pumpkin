@@ -345,15 +345,92 @@ switch to a logarithmic scale or show the mean instead of the sum.
 
 ### Line Profile
 
-Select **Right-drag → Line Profile** in the toolbar or check **Inspector → Profiles → Line Profile**. Then right-drag across the image. A **Line Profile**
-window shows the summed intensity along the line. Peaks are marked and, where
-the geometry is known, labelled with their d-spacing; the spacing between
-neighbouring peaks is annotated too.
+Select **Right-drag → Line Profile** in the toolbar or check **Inspector →
+Profiles → Line Profile**. Right-drag along a row of reflections. The window
+shows a live intensity trace while you drag. Release to analyse the row.
+The selection follows frames of the same size. Close the window or press
+**Esc** to clear it.
 
-* The profile is summed across a band; set its width in
-  **Inspector → Profiles → Line Profile → Width** (1 to 200 pixels). Changing
-  the width updates the current measurement.
-* Close the window (or press **Esc**) to remove the line.
+**Width** controls the integration band in detector pixels (1–200). Pumpkin
+samples at roughly one-pixel intervals using bilinear interpolation, summing
+across the band. Masked, saturated and off-detector pixels are excluded.
+Interpolation requires at least half of its weight to be valid. A sample
+with an incomplete band appears as a gap, not a zero. **Subtract background**
+displays counts above a local median. Detection uses this correction even
+when you display the uncorrected sums.
+
+#### Lattice analysis
+
+**Lattice analysis** is on by default. Draw through at least three reflections
+and leave a little space at each end. **Refine row direction** fits a line
+through nearby spot centres. **Half-width** sets how far to search on each
+side of your line (default 10 detector pixels), independently of integration
+width. Disable refinement to restore the exact line you drew. Disable
+lattice analysis for a manual profile with individual peak markers.
+
+Under **Peak detection**, adjust **Minimum SNR** (default 4) to reject noise
+or include weak reflections. **Separation** sets the minimum centre-to-centre
+peak distance (default 3 detector pixels). **Show spot markers** toggles
+the annotations on the image.
+
+* Gold circles mark detected peaks retained in the profile.
+* Red crosses mark rejected candidates.
+* Mint circles show unoccupied positions predicted by the fitted period.
+  **Allow missing spots** lets the fit span such gaps. A prediction does
+  not establish that a reflection is present.
+
+The fit compares candidate spacings using pair distances, autocorrelation
+and agreement with integer orders. **Period** is the fitted spacing in
+detector pixels. **RMS** measures positional scatter around the fit in
+pixels. A small residual alone cannot establish correct indexing.
+
+With beam centre, detector distance, pixel pitch and wavelength (or energy),
+Pumpkin also fits a scattering-vector step **Δq** against reflection order.
+**Repeat** is its inverse length in Å. Without a fit, labels between peaks
+show the inverse vector separation for that pair, or pixel separation when
+geometry is unavailable. A pair may span several orders.
+
+Treat the repeat as an estimate from a single image on a flat detector
+perpendicular to the beam. Systematic absences can make a longer repeat
+indistinguishable from a shorter one. The estimate does not identify a
+unit-cell edge. Inspect the markers and try another row to check the fit.
+
+#### Inspecting peaks and fit errors
+
+Hover over the plot to inspect the nearest peak along the horizontal axis.
+Click to pin a peak, click it again to release it, or click another peak to
+move the pin. A white ring identifies the selected spot on the image when
+**Show spot markers** is enabled. Changing the frame or analysis settings
+clears the pin.
+
+The readout gives the distance along the profile, detector coordinates,
+resolution when available, raw counts, local background, signal-to-noise
+ratio and full width at half maximum (**FWHM**) in detector pixels. A white
+bracket shows the width. Pumpkin interpolates the two half-height crossings
+on the background-corrected trace. A clipped peak, a detector gap or a rise
+towards another peak before a crossing can make the width unavailable.
+**Mean FWHM** includes only retained peaks with measurable widths.
+
+The ± values are **one standard error** of the fitted period and repeat,
+given the selected peaks and their assigned orders. The repeat calculation
+propagates scatter along the fitted reciprocal-space direction through the
+inverse spacing. Values below 0.005 appear as **SE <0.005**. These errors
+exclude detector calibration, order assignment and systematic absences.
+
+#### Exporting a profile
+
+Click **CSV** or **JSON** in the profile window to save the current
+measurement in your home directory. Pumpkin shows the saved path and adds
+a numerical suffix when a file already exists.
+
+Both formats include raw and background-corrected samples, peak positions,
+widths, relative orders, predicted positions and a fit summary with standard
+errors. Filter the CSV **type** column by **sample**, **peak**, **predicted**
+or **summary**. Invalid counts and unavailable measurements are blank in CSV
+and null in JSON. JSON also includes frame metadata, settings, both the
+drawn and measured lines, and rejected detector positions. Distances and
+widths use detector pixels. Columns ending in **_A** use ångströms and
+**delta_q_inv_A** uses inverse ångströms.
 
 ## 9. Overlays and resolution rings
 
