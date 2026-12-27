@@ -1,11 +1,12 @@
 //! Line profiles use detector coordinates, with pixel (i,j) centred at (i+0.5,j+0.5).
 use crate::{frame::Frame, geometry::Geometry};
 use egui::{Pos2, Vec2, pos2};
+pub mod export;
 mod period;
 mod row;
 pub use period::Fit;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, serde::Serialize)]
 pub struct Settings {
     pub lattice: bool,
     pub refine: bool,
@@ -358,6 +359,39 @@ mod tests {
         assert!((w - 2.45).abs() < 0.04);
         assert_eq!(b.mean_width(), Some(w));
         assert!(a.fit.unwrap().period_se < 0.001);
+    }
+
+    #[test]
+    fn export_preserves_missing_samples_peak_details_and_results() {
+        use export::Format;
+        let mut f = frame();
+        for x in [20, 40, 60, 100, 120] {
+            add(&mut f, x, 40, 300);
+        }
+        f.pixels[40 * 160 + 80] = u16::MAX;
+        let (_, a) = analyze(&f, [pos2(5.5, 40.5), pos2(134.5, 40.5)], 3, Settings::default());
+        let dir = std::env::temp_dir().join(format!("pumpkin-peak-export-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let json = export::save(&a, &f, Format::Json, &dir).unwrap();
+        let next = export::save(&a, &f, Format::Json, &dir).unwrap();
+        assert_ne!(json, next);
+        let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
+        let records = doc["records"].as_array().unwrap();
+        assert_eq!(records[75]["valid"], false);
+        assert!(records[75]["raw_counts"].is_null());
+        assert!(records.iter().any(|r| r["type"] == "predicted"));
+        assert!(records.iter().any(|r| r["type"] == "peak" && r["fwhm_px"].is_number()));
+        assert!(records.last().unwrap()["repeat_se_A"].is_number());
+        let csv = export::save(&a, &f, Format::Csv, &dir).unwrap();
+        let text = std::fs::read_to_string(&csv).unwrap();
+        let columns = text.lines().next().unwrap().split(',').count();
+        assert!(text.lines().all(|s| s.split(',').count() == columns));
+        assert_eq!(text.lines().count(), records.len() + 1);
+        assert!(!text.contains("NaN"));
+        for path in [json, next, csv] {
+            std::fs::remove_file(path).unwrap();
+        }
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]

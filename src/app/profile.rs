@@ -1,11 +1,12 @@
 use super::{PumpkinApp, line_profile};
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, Ui, pos2, vec2};
-use line_profile::Analysis;
+use line_profile::{Analysis, export};
 
 #[derive(Default)]
 pub(super) struct ProfileUi {
     pinned: Option<usize>,
     pub(super) highlight: Option<usize>,
+    message: Option<String>,
 }
 
 fn uncertainty(value: f64, se: f64, unit: &str) -> String {
@@ -102,7 +103,29 @@ impl PumpkinApp {
             .show(ctx, |ui| {
                 if let Some(result) = &self.profile_analysis {
                     result.summary(ui, self.profile_settings.lattice);
-                    ui.small("Hover to inspect · click to pin or release");
+                    ui.horizontal_wrapped(|ui| {
+                        for (label, format) in [("CSV", export::Format::Csv), ("JSON", export::Format::Json)] {
+                            if ui
+                                .small_button(label)
+                                .on_hover_text("Save profile and analysis in your home directory")
+                                .clicked()
+                                && let Some(frame) = self.frame.as_deref()
+                            {
+                                let dir = std::env::var_os("HOME")
+                                    .map(std::path::PathBuf::from)
+                                    .unwrap_or_else(|| ".".into());
+                                self.profile_ui.message = Some(match export::save(result, frame, format, &dir) {
+                                    Ok(path) => format!("Saved {}", path.display()),
+                                    Err(e) => format!("Export failed: {e}"),
+                                });
+                            }
+                        }
+                        if let Some(message) = &self.profile_ui.message {
+                            ui.small(message);
+                        } else {
+                            ui.small("Hover to inspect · click to pin or release");
+                        }
+                    });
                 } else {
                     ui.small("Live profile · release to analyse");
                 }

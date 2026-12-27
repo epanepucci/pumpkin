@@ -17,7 +17,7 @@ pub struct Frame {
 }
 
 /// Experiment metadata extracted from the DECTRIS TIFF private tag or stream headers.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct FrameMetadata {
     /// Beam center in detector pixel coordinates.
     pub beam_center_x: Option<f64>,
