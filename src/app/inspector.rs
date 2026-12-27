@@ -113,20 +113,7 @@ impl PumpkinApp {
             }
             indented_settings(ui, |ui| {
                 ui.small("Enable Line Profile and right-drag to sample intensities.");
-                ui.horizontal(|ui| {
-                    ui.label("Width (px)");
-                    let mut width = self.line_profile_width;
-                    ui.add(crate::numeric::entry(&mut width, 1..=200))
-                        .on_hover_text("Sum intensities across a band 1 to 200 pixels wide");
-                    if width != self.line_profile_width {
-                        self.line_profile_width = width;
-                        if let (Some(frame), Some(start), Some(end)) =
-                            (self.frame.as_deref(), self.line_profile_start, self.line_profile_end)
-                        {
-                            self.line_profile_data = crate::line_profile::sample(frame, start, end, width);
-                        }
-                    }
-                });
+                self.profile_controls(ui);
             });
             egui::Color32::from_rgb(100, 210, 255)
         });
@@ -183,6 +170,7 @@ impl PumpkinApp {
             let sat = self.effective_saturation();
             if let Some(ref mut frame) = self.frame {
                 Arc::make_mut(frame).saturation_value = sat;
+                self.profile_analysis = None;
             }
         }
 

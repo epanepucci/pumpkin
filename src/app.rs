@@ -9,7 +9,7 @@ use crate::contrast::{ContrastState, auto_contrast, auto_contrast_region};
 use crate::frame::{Frame, FrameMetadata};
 use crate::frame_loader::{FileSeries, FrameLoader, LoadKey};
 use crate::hdf5_loader::Hdf5Series;
-use crate::line_profile::{self, LineProfilePeak};
+use crate::line_profile;
 use crate::image_render::{ImageTexture, ToneMapParams};
 use crate::monitor::{MonitorBatch, MonitorConfig, MonitorStatus, start_monitor_task};
 use crate::monitor_prefetch::MonitorPrefetcher;
@@ -21,6 +21,7 @@ mod inspector;
 mod layout;
 mod menus;
 mod ruler;
+mod profile;
 mod theme;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -196,6 +197,10 @@ pub struct PumpkinApp {
     line_profile_end: Option<egui::Pos2>,    // image-space
     line_profile_data: Vec<f32>,
     line_profile_width: u32,
+    profile_settings: line_profile::Settings,
+    profile_analysis: Option<line_profile::Analysis>,
+    profile_dragging: bool,
+    profile_ui: profile::ProfileUi,
 
     remote_rx: tokio::sync::mpsc::UnboundedReceiver<crate::remote::RemoteRequest>,
     commands_file_enabled: bool,
@@ -349,6 +354,10 @@ impl PumpkinApp {
             line_profile_end: None,
             line_profile_data: Vec::new(),
             line_profile_width: 3,
+            profile_settings: Default::default(),
+            profile_analysis: None,
+            profile_dragging: false,
+            profile_ui: Default::default(),
             remote_rx,
             commands_file_enabled: false,
             commands_file_path: commands_file
@@ -788,6 +797,7 @@ impl PumpkinApp {
     fn display_frame(&mut self, frame: Arc<Frame>) {
         if self.frame.as_ref().is_some_and(|old| (old.width, old.height) != (frame.width, frame.height)) {
             self.ruler.clear();
+            self.clear_profile();
         }
         // Record the raw file saturation before any user override.
         self.file_saturation_value = Some(frame.saturation_value);
@@ -806,6 +816,7 @@ impl PumpkinApp {
         }
         self.frame = Some(frame);
         self.frame_generation += 1;
+        self.profile_analysis = None;
     }
 
     fn on_new_frame(&mut self, frame: Arc<Frame>) {
@@ -1298,23 +1309,21 @@ impl PumpkinApp {
         if measuring {
             self.ruler.interact(&response, &self.view, frame);
         } else if right_drag == RightDrag::LineProfile {
-            if response.drag_started_by(egui::PointerButton::Secondary) {
-                if let Some(pos) = ctx.input(|i| i.pointer.press_origin()) {
-                    let img = self.view.screen_to_image(pos, available.min);
-                    self.line_profile_start = Some(img);
-                    self.line_profile_end = Some(img);
-                    self.line_profile_data.clear();
-                }
+            let button = egui::PointerButton::Secondary;
+            if response.drag_started_by(button) && let Some(pos) = ctx.input(|i| i.pointer.press_origin()) {
+                let start = self.view.screen_to_image(pos, available.min);
+                self.line_profile_start = Some(start);
+                self.line_profile_end = Some(start);
+                self.profile_analysis = None;
+                self.profile_dragging = true;
             }
-            if response.dragged_by(egui::PointerButton::Secondary) {
+            if self.profile_dragging {
                 if let Some(pos) = response.interact_pointer_pos() {
-                    let img = self.view.screen_to_image(pos, available.min);
-                    self.line_profile_end = Some(img);
-                    if let Some(start) = self.line_profile_start {
-                        let profile = line_profile::sample(frame, start, img, self.line_profile_width);
-                        self.line_profile_data = profile;
-                    }
+                    self.line_profile_end = Some(self.view.screen_to_image(pos, available.min));
                 }
+                self.profile_dragging = response.dragged_by(button);
+                self.refresh_profile();
+                ctx.request_repaint();
             }
         }
 
@@ -1594,6 +1603,7 @@ impl PumpkinApp {
 
         // Line profile overlay: draw the line and integration band on the viewport.
         if let (Some(start), Some(end)) = (self.line_profile_start, self.line_profile_end) {
+            let [start, end] = self.profile_analysis.as_ref().map_or([start, end], |a| a.line);
             let ss = self.view.image_to_screen(start, available.min);
             let se = self.view.image_to_screen(end, available.min);
             let dx = se.x - ss.x;
@@ -1629,144 +1639,8 @@ impl PumpkinApp {
                     egui::FontId::proportional(11.0), amber);
             }
         }
-
-    }
-
-    fn show_line_profile_window(&mut self, ctx: &Context) {
-        if self.line_profile_data.is_empty() {
-            return;
-        }
-        let data = self.line_profile_data.clone();
-        let mut open = true;
-        egui::Window::new("Line Profile")
-            .resizable(true)
-            .default_size([480.0, 180.0])
-            .open(&mut open)
-            .show(ctx, |ui| {
-                let size = ui.available_size();
-                let (resp, painter) = ui.allocate_painter(size, egui::Sense::hover());
-                let peaks = match (self.frame.as_deref(), self.line_profile_start, self.line_profile_end) {
-                    (Some(frame), Some(start), Some(end)) => {
-                        line_profile::peaks_with_resolution(frame, start, end, &data)
-                    }
-                    _ => Vec::new(),
-                };
-                Self::draw_line_profile(&painter, resp.rect, &data, &peaks);
-            });
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            open = false;
-        }
-        if !open {
-            self.line_profile_data.clear();
-            self.line_profile_start = None;
-            self.line_profile_end = None;
-        }
-    }
-
-    fn draw_line_profile(painter: &egui::Painter, rect: egui::Rect, data: &[f32], peaks: &[LineProfilePeak]) {
-        let n = data.len();
-        if n < 2 { return; }
-
-        painter.rect_filled(rect, 0.0, egui::Color32::from_rgba_unmultiplied(0, 0, 0, 215));
-
-        let pad = egui::vec2(36.0, 26.0);
-        let plot = egui::Rect::from_min_max(
-            rect.min + pad,
-            rect.max - egui::vec2(8.0, 18.0),
-        );
-        if plot.width() < 8.0 || plot.height() < 8.0 { return; }
-
-        let min_v = data.iter().cloned().fold(f32::INFINITY, f32::min);
-        let max_v = data.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-        let range = (max_v - min_v).max(1.0);
-
-        let x_of = |i: usize| plot.left() + (i as f32 / (n - 1) as f32) * plot.width();
-        let y_of = |v: f32| plot.bottom() - ((v - min_v) / range) * plot.height();
-
-        // Axes
-        let axis_color = egui::Color32::from_rgba_unmultiplied(180, 180, 180, 200);
-        let axis_stroke = egui::Stroke::new(1.0_f32, axis_color);
-        painter.line_segment([plot.left_bottom(), plot.right_bottom()], axis_stroke);
-        painter.line_segment([plot.left_bottom(), plot.left_top()], axis_stroke);
-
-        // Y-axis labels
-        let font = egui::FontId::monospace(9.0);
-        let label_color = egui::Color32::from_rgba_unmultiplied(180, 180, 180, 220);
-        for (val, label) in [(max_v, format!("{max_v:.0}")), (min_v, format!("{min_v:.0}"))] {
-            painter.text(
-                egui::pos2(plot.left() - 2.0, y_of(val)),
-                egui::Align2::RIGHT_CENTER,
-                label,
-                font.clone(),
-                label_color,
-            );
-        }
-
-        // X-axis labels (start and end distance)
-        painter.text(
-            egui::pos2(plot.left(), plot.bottom() + 2.0),
-            egui::Align2::LEFT_TOP,
-            "0",
-            font.clone(),
-            label_color,
-        );
-        painter.text(
-            egui::pos2(plot.right(), plot.bottom() + 2.0),
-            egui::Align2::RIGHT_TOP,
-            format!("{} px", n - 1),
-            font.clone(),
-            label_color,
-        );
-
-        // Profile line
-        let pts: Vec<egui::Pos2> = (0..n).map(|i| egui::pos2(x_of(i), y_of(data[i]))).collect();
-        painter.add(egui::Shape::line(pts, egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(100, 210, 255))));
-
-        if peaks.is_empty() {
-            return;
-        }
-
-        let peak_color = egui::Color32::from_rgb(255, 200, 50);
-        let gap_color = egui::Color32::from_rgb(230, 230, 230);
-        let marker_stroke = egui::Stroke::new(1.0_f32, peak_color);
-        for peak in peaks {
-            let x = x_of(peak.index);
-            painter.line_segment([egui::pos2(x, plot.top()), egui::pos2(x, plot.bottom())], marker_stroke);
-            painter.circle_filled(egui::pos2(x, y_of(data[peak.index])), 3.0, peak_color);
-        }
-
-        for pair in peaks.windows(2) {
-            let a = &pair[0];
-            let b = &pair[1];
-            let (Some(da), Some(db)) = (a.d_spacing, b.d_spacing) else {
-                continue;
-            };
-            let x0 = x_of(a.index);
-            let x1 = x_of(b.index);
-            if x1 - x0 < 28.0 {
-                continue;
-            }
-            // Two adjacent spots along a diffraction row sit at reciprocal-space
-            // positions 1/d spaced by 1/a, where `a` is the real-space periodicity
-            // that produced them — so `a` is the reciprocal of the difference in
-            // 1/d, not the difference of d itself (which isn't evenly spaced).
-            let delta_inv_d = (1.0 / db - 1.0 / da).abs();
-            if delta_inv_d <= 0.0 {
-                continue;
-            }
-            let real_space = 1.0 / delta_inv_d;
-            let y = plot.top() + 10.0;
-            let stroke = egui::Stroke::new(1.0_f32, gap_color);
-            painter.line_segment([egui::pos2(x0, y), egui::pos2(x1, y)], stroke);
-            painter.line_segment([egui::pos2(x0, y - 3.0), egui::pos2(x0, y + 3.0)], stroke);
-            painter.line_segment([egui::pos2(x1, y - 3.0), egui::pos2(x1, y + 3.0)], stroke);
-            painter.text(
-                egui::pos2((x0 + x1) * 0.5, y - 3.0),
-                egui::Align2::CENTER_BOTTOM,
-                format!("a {:.3} Å", real_space),
-                egui::FontId::monospace(9.0),
-                gap_color,
-            );
+        if self.profile_settings.markers && let Some(result) = &self.profile_analysis {
+            result.markers(&painter, self.profile_ui.highlight, |p| self.view.image_to_screen(p, available.min));
         }
     }
 
@@ -1893,8 +1767,6 @@ impl eframe::App for PumpkinApp {
         }
 
         self.show_dialog(ctx);
-        if !editing && self.right_drag == RightDrag::LineProfile { self.show_line_profile_window(ctx); }
-
         if !editing && self.file_series.is_some() && ctx.input_mut(|i| i.consume_shortcut(&goto_shortcut)) {
             self.open_frame_dialog();
         }
@@ -2154,6 +2026,14 @@ impl eframe::App for PumpkinApp {
             ctx.request_repaint();
         }
 
+        if !editing && self.right_drag == RightDrag::LineProfile {
+            if self.profile_analysis.is_none() && !self.profile_dragging {
+                self.refresh_profile();
+            }
+        } else {
+            self.profile_dragging = false;
+        }
+
         CentralPanel::default().frame(egui::Frame::new().fill(theme::CANVAS)).show(root, |ui| {
             self.show_viewport(ctx, ui, status.as_ref());
             if let Some(cleaner) = &self.cleaner
@@ -2162,6 +2042,9 @@ impl eframe::App for PumpkinApp {
                 self.cleaner = None;
             }
         });
+        if !editing && self.right_drag == RightDrag::LineProfile {
+            self.show_line_profile_window(ctx);
+        }
     }
 }
 

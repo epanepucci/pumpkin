@@ -709,6 +709,75 @@ mod tests {
     }
 
     #[test]
+    fn profile_hover_and_pin_track_the_selected_peak() {
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        let mut pixels = vec![5; 100 * 16];
+        for x in [20, 50, 80] {
+            pixels[800 + x] = 200;
+        }
+        let bytes = crate::cbf_loader::tests::make_cbf(100, 16, &pixels);
+        app.display_frame(std::sync::Arc::new(crate::cbf_loader::decode_cbf(&bytes).unwrap()));
+        app.line_profile_start = Some(egui::pos2(0.5, 8.5));
+        app.line_profile_end = Some(egui::pos2(99.5, 8.5));
+        app.refresh_profile();
+        let run = |app: &mut PumpkinApp, events| {
+            crate::run_test_ui(&ctx, egui::RawInput { events, ..Default::default() }, |_| {
+                app.show_line_profile_window(&ctx);
+            })
+        };
+        run(&mut app, vec![]);
+        run(&mut app, vec![]);
+        let output = run(&mut app, vec![]);
+        let peaks = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Circle(c) if c.radius == 3. => Some(c.center),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(peaks.len(), 3);
+        let hover = |app: &mut PumpkinApp, i: usize| {
+            run(app, vec![egui::Event::PointerMoved(peaks[i])]);
+            app.profile_ui.highlight
+        };
+        let click = |app: &mut PumpkinApp| {
+            run(app, vec![press(peaks[0], true)]);
+            run(app, vec![press(peaks[0], false)]);
+        };
+        assert_eq!(hover(&mut app, 0), Some(0));
+        click(&mut app);
+        assert_eq!(hover(&mut app, 2), Some(0));
+        hover(&mut app, 0);
+        click(&mut app);
+        assert_eq!(hover(&mut app, 2), Some(2));
+        app.clear_profile();
+        assert_eq!(app.profile_ui.highlight, None);
+    }
+
+    #[test]
+    fn profile_follows_frame_changes_and_clears_on_resize() {
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        let mut window = eframe::Frame::_new_kittest();
+        let frame = |width: usize, value| {
+            let bytes = crate::cbf_loader::tests::make_cbf(width as u32, 16, &vec![value; width * 16]);
+            std::sync::Arc::new(crate::cbf_loader::decode_cbf(&bytes).unwrap())
+        };
+        app.right_drag = RightDrag::LineProfile;
+        app.line_profile_start = Some(egui::pos2(1.5, 8.5));
+        app.line_profile_end = Some(egui::pos2(14.5, 8.5));
+        for value in [5, 10] {
+            app.display_frame(frame(16, value));
+            let _ = crate::run_test_ui(&ctx, Default::default(), |ui| app.ui(ui, &mut window));
+            assert_eq!(app.line_profile_data, vec![value as f32 * 3.; 14]);
+        }
+        app.display_frame(frame(12, 5));
+        assert!(app.line_profile_start.is_none() && app.line_profile_data.is_empty());
+    }
+
+    #[test]
     fn profile_width_edit_resamples_an_existing_line() {
         let ctx = Context::default();
         let mut app = test_app(&ctx);
