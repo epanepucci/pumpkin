@@ -37,6 +37,66 @@ fn master_for_data(path: &Path) -> Option<PathBuf> {
 }
 
 impl Hdf5Series {
+    pub fn rotation(&self) -> Option<crate::rotation::Rotation> {
+        for (axis, label) in [("omega", "ω"), ("phi", "φ"), ("kappa", "κ")] {
+            for group in ["goniometer", "transformations"] {
+                let path = format!("/entry/sample/{group}/{axis}");
+                if !self.master.link_exists(&path) {
+                    continue;
+                }
+                let read = |suffix: &str| -> Option<Vec<f64>> {
+                    let key = format!("{path}{suffix}");
+                    if !self.master.link_exists(&key) {
+                        return None;
+                    }
+                    let ds = self.master.dataset(&key).ok()?;
+                    if ds.size() != self.total_frames && ds.size() != 1 {
+                        return None;
+                    }
+                    let mut values = ds.read_raw::<f64>().ok()?;
+                    if let Ok(attr) = ds.attr("units") {
+                        let unit = attr
+                            .read_scalar::<hdf5::types::VarLenUnicode>()
+                            .map(|s| s.to_string())
+                            .or_else(|_| attr.read_scalar::<hdf5::types::FixedAscii<32>>().map(|s| s.to_string()))
+                            .ok()?;
+                        match unit.trim().to_ascii_lowercase().as_str() {
+                            "rad" | "radian" | "radians" => values.iter_mut().for_each(|v| *v = v.to_degrees()),
+                            "deg" | "degrees" | "degree" | "°" => (),
+                            _ => return None,
+                        }
+                    }
+                    Some(values)
+                };
+                let Some(mut starts) = read("") else { continue };
+                let step =
+                    read("_range_average").and_then(|a| a.first().copied()).filter(|v| v.is_finite() && *v != 0.);
+                if starts.len() == 1 && self.total_frames > 1 {
+                    let Some(step) = step else { continue };
+                    starts = (0..self.total_frames).map(|i| starts[0] + step * i as f64).collect();
+                }
+                if starts.len() < 2 {
+                    continue;
+                }
+                let ends = read("_end").filter(|e| e.len() == starts.len()).unwrap_or_else(|| {
+                    let last = starts.len() - 1;
+                    starts
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &v)| {
+                            let diff = if i < last { starts[i + 1] - v } else { v - starts[i - 1] };
+                            v + step.map_or(diff, |s| s.abs().copysign(diff))
+                        })
+                        .collect()
+                });
+                if let Some(r) = crate::rotation::Rotation::new(label, starts, ends) {
+                    return Some(r);
+                }
+            }
+        }
+        None
+    }
+
     /// Open a master HDF5 file and read series-level metadata.
     ///
     /// `master_path` must be the `*_master.h5` file.  The data files
@@ -414,6 +474,9 @@ mod tests {
             detector.new_dataset::<u64>().create("nimages").unwrap().write_scalar(&6).unwrap();
             let beam = master.create_group("/entry/instrument/beam").unwrap();
             beam.new_dataset::<f64>().create("incident_wavelength").unwrap().write_scalar(&1.2123104852795).unwrap();
+            let rotation = master.create_group("/entry/sample/transformations").unwrap();
+            rotation.new_dataset_builder().with_data(&[0.0f32, 0.1, 0.2, 1.0, 1.2, 1.4]).create("omega").unwrap();
+            rotation.new_dataset_builder().with_data(&[0.1f32, 0.2, 0.3, 1.2, 1.4, 1.6]).create("omega_end").unwrap();
             let group = master.create_group("/entry/data").unwrap();
             for (number, len) in [(1, 2), (2, 3), (10, 1)] {
                 let filename = format!("run_data_8_data_{number:07}.h5");
@@ -430,6 +493,10 @@ mod tests {
         let (path, series, index) = Hdf5Series::open_selection(&selected).unwrap();
         assert_eq!(path, master_path);
         assert_eq!(index, 5);
+        let angles = series.rotation().unwrap();
+        assert_eq!(angles.label(index), "ω 1.40°");
+        assert_eq!(angles.locate(0.5, 0), None);
+        assert_eq!(angles.locate(1.3, 0), Some(4));
         let frame = series.load_frame(index).unwrap();
         assert_eq!(frame.pixels[0], 10);
         assert_eq!(format!("{:.3}", frame.metadata.energy_ev().unwrap() / 1000.0), "10.227");

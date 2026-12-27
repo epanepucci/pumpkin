@@ -28,6 +28,71 @@ pub(crate) fn numbered_stem(path: &Path) -> Option<(&str, usize)> {
 }
 
 impl CbfSeries {
+    fn rotation_header(&self, i: usize) -> Option<(f64, f64)> {
+        use std::io::Read;
+        let mut buf = [0; 8192];
+        let n = std::fs::File::open(&self.files[i].1).ok()?.read(&mut buf).ok()?;
+        let end = buf[..n].windows(4).position(|w| w == BINARY_START).unwrap_or(n);
+        let text = String::from_utf8_lossy(&buf[..end]);
+        let start = first_number(header_line(&text, "Start_angle")?)?;
+        let step = first_number(header_line(&text, "Angle_increment")?)?;
+        (start.is_finite() && step.is_finite()).then_some((start, step))
+    }
+
+    fn exact_rotation(&self, cancelled: impl Fn() -> bool) -> Option<crate::rotation::Rotation> {
+        let mut starts = Vec::with_capacity(self.files.len());
+        let mut ends = Vec::with_capacity(self.files.len());
+        for i in 0..self.files.len() {
+            if cancelled() {
+                return None;
+            }
+            let (a, d) = self.rotation_header(i)?;
+            starts.push(a);
+            ends.push(a + d);
+        }
+        crate::rotation::Rotation::new("Angle", starts, ends)
+    }
+
+    /// Large regular scans need only a few headers. If they disagree, index
+    /// the individual headers off the UI thread until the dataset is closed.
+    pub fn rotation(
+        self: &Arc<Self>,
+        selected: usize,
+        ctx: &egui::Context,
+        pending: &mut Option<tokio::sync::oneshot::Receiver<crate::rotation::Rotation>>,
+    ) -> Option<crate::rotation::Rotation> {
+        let n = self.files.len();
+        if n <= 32 {
+            return self.exact_rotation(|| false);
+        }
+        let (start, step) = self.rotation_header(selected)?;
+        let number = self.files[selected].0 as f64;
+        let predicted = |i: usize| start + (self.files[i].0 as f64 - number) * step;
+        for k in 0..=8 {
+            let i = k * (n - 1) / 8;
+            let (a, d) = self.rotation_header(i)?;
+            if (a - predicted(i)).abs() > step.abs() * 0.01 + 1e-6 || (d - step).abs() > 1e-6 {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                *pending = Some(rx);
+                let series = self.clone();
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    if let Some(r) = series.exact_rotation(|| tx.is_closed()) {
+                        let _ = tx.send(r);
+                        ctx.request_repaint();
+                    }
+                });
+                return None;
+            }
+        }
+        if step == 0. {
+            return None;
+        }
+        let starts: Vec<_> = (0..n).map(predicted).collect();
+        let ends = starts.iter().map(|a| a + step).collect();
+        crate::rotation::Rotation::new("Angle", starts, ends)
+    }
+
     pub fn discover(path: &Path) -> Option<(Self, usize)> {
         let (prefix, _) = numbered_stem(path)?;
         let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -232,6 +297,34 @@ pub(crate) mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn cbf_rotation_uses_detector_numbers_and_preserves_gaps() {
+        let dir = std::env::temp_dir().join(format!("pumpkin-angles-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        for i in 0..42 {
+            if i != 3 {
+                std::fs::write(
+                    dir.join(format!("run_{:04}.cbf", i + 10)),
+                    format!("# Start_angle {} deg\n# Angle_increment -0.5 deg\n", 5. - i as f64 * 0.5),
+                )
+                .unwrap();
+            }
+        }
+        let (series, i) = CbfSeries::discover(&dir.join("run_0016.cbf")).unwrap();
+        let series = Arc::new(series);
+        let mut pending = None;
+        let rotation = series.rotation(i, &Default::default(), &mut pending).unwrap();
+        assert_eq!(rotation.label(i), "Angle 2.00°");
+        assert_eq!(rotation.locate(3.25, 0), None);
+        assert_eq!(rotation.locate(2.75, 0), Some(3));
+        assert!(pending.is_none());
+        std::fs::write(&series.files[0].1, "# Start_angle 12 deg\n# Angle_increment -0.5 deg\n").unwrap();
+        assert!(series.rotation(i, &Default::default(), &mut pending).is_none());
+        let exact = pending.unwrap().blocking_recv().unwrap();
+        assert_eq!(exact.label(0), "Angle 12.00°");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

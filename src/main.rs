@@ -1,4 +1,5 @@
 mod app;
+mod rotation;
 mod bookmarks;
 mod cbf_loader;
 mod config;
