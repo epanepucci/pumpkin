@@ -180,7 +180,7 @@ impl PumpkinApp {
                 }
             });
             ui.menu_button("Image", |ui| {
-                if item(ui, "Go to frame…", "Ctrl+G", self.file_series.is_some()) {
+                if item(ui, "Go to frame or angle…", "Ctrl+G", self.file_series.is_some()) {
                     self.open_frame_dialog();
                 }
                 ui.separator();
@@ -246,6 +246,7 @@ impl PumpkinApp {
     pub(super) fn open_frame_dialog(&mut self) {
         self.show_help = false;
         self.show_goto_frame = true;
+        self.goto_angle = false;
         self.goto_frame_needs_focus = true;
         self.goto_frame_input.clear();
     }

@@ -20,6 +20,7 @@ mod housekeeping;
 mod inspector;
 mod layout;
 mod menus;
+mod navigation;
 mod ruler;
 mod profile;
 mod theme;
@@ -132,6 +133,11 @@ pub struct PumpkinApp {
     movie_playing: bool,
     movie_fps: f32,
     jump_frames: usize,
+    rotation: Option<crate::rotation::Rotation>,
+    pending_rotation: Option<tokio::sync::oneshot::Receiver<crate::rotation::Rotation>>,
+    goto_angle: bool,
+    jump_by_angle: bool,
+    jump_degrees: f64,
     movie_last_advance: std::time::Instant,
 
     saturation_override_enabled: bool,
@@ -308,6 +314,11 @@ impl PumpkinApp {
             movie_playing: false,
             movie_fps: 10.0,
             jump_frames: 10,
+            rotation: None,
+            pending_rotation: None,
+            goto_angle: false,
+            jump_by_angle: false,
+            jump_degrees: 90.,
             movie_last_advance: std::time::Instant::now(),
             saturation_override_enabled: true,
             saturation_override_value: 32767,
@@ -456,6 +467,7 @@ impl PumpkinApp {
         let (master, series, index) = Hdf5Series::open_selection(path)?;
         let first = series.load_frame(index)?;
         self.set_series(Some(FileSeries::Hdf5(master.clone(), series.total_frames)), index);
+        self.rotation = series.rotation();
         self.on_new_frame(Arc::new(first));
         self.dozor_data = crate::dozor::find_dozor_json(&master)
             .and_then(|p| crate::dozor::load_dozor(&p));
@@ -479,6 +491,12 @@ impl PumpkinApp {
         self.frame_error = None;
         self.frame_loader = source.as_ref().filter(|s| matches!(s, FileSeries::Hdf5(..)) || s.len() > 1)
             .map(|s| FrameLoader::spawn(s.clone(), self.egui_ctx.clone()));
+        self.pending_rotation = None;
+        self.rotation = match &source {
+            Some(FileSeries::Cbf(s)) => s.rotation(index, &self.egui_ctx, &mut self.pending_rotation),
+            _ => None,
+        };
+        self.show_goto_frame = false;
         self.file_series = source;
         self.awaiting = None;
         self.frame_index = index;
@@ -638,55 +656,6 @@ impl PumpkinApp {
         self.last_activity_time.elapsed().as_secs() >= self.idle_pause_secs
     }
 
-    pub fn goto_frame(&mut self, ctx: &egui::Context) {
-        if !self.show_goto_frame {
-            return;
-        }
-
-        let mut open = true;
-        egui::Window::new("Go to frame")
-            .collapsible(false)
-            .resizable(false)
-            .open(&mut open)
-            .show(ctx, |ui| {
-                ui.label(if matches!(self.file_series, Some(FileSeries::Cbf(_))) { "CBF image number:" } else { "Frame index (from 0):" });
-
-                let response = ui.text_edit_singleline(&mut self.goto_frame_input).on_hover_text("Press Enter to jump to this image or Escape to cancel");
-
-                if self.goto_frame_needs_focus {
-                    response.request_focus();
-                    self.goto_frame_needs_focus = false;
-                }
-
-                if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    if let Ok(frame) = self.goto_frame_input.parse::<usize>() {
-                        self.do_goto_frame(frame);
-                    }
-                    self.show_goto_frame = false;
-                }
-
-                // Esc cancels
-                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    self.show_goto_frame = false;
-                }
-
-                ui.horizontal(|ui| {
-                    if ui.button("Go").clicked() {
-                        if let Ok(frame) = self.goto_frame_input.parse::<usize>() {
-                            self.do_goto_frame(frame);
-                        }
-                        self.show_goto_frame = false;
-                    }
-
-                    if ui.button("Cancel").clicked() {
-                        self.show_goto_frame = false;
-                    }
-                });
-            });
-        // X button sets open=false; buttons/keys set show_goto_frame=false; both close the dialog.
-        self.show_goto_frame = self.show_goto_frame && open;
-    }
-
     fn do_goto_frame(&mut self, frame: usize) {
         let index = match &self.file_series {
             Some(FileSeries::Cbf(series)) => {
@@ -726,7 +695,7 @@ impl PumpkinApp {
                     ui.label("Page Up / Down"); ui.label("Jump back / forward by the timeline Jump value"); ui.end_row();
                     ui.label("Left / Right"); ui.label("Previous / Next frame"); ui.end_row();
                     ui.label("Ctrl+O"); ui.label("Open HDF5 or CBF image"); ui.end_row();
-                    ui.label("Ctrl+G"); ui.label("Go to frame number"); ui.end_row();
+                    ui.label("Ctrl+G"); ui.label("Go to frame or angle"); ui.end_row();
                     ui.label("Ctrl+S"); ui.label("Save current image as PNG"); ui.end_row();
                     ui.label("Ctrl+C"); ui.label("Copy current image to clipboard"); ui.end_row();
                     ui.label("Ctrl+Q"); ui.label("Quit"); ui.end_row();
@@ -1092,7 +1061,11 @@ impl PumpkinApp {
         } else {
             (self.frame_index, self.hdf5_grouping)
         };
-        let target = layout::page_target(current, total, group, self.jump_frames, forward);
+        let target = if !monitoring && self.jump_by_angle && let Some(r) = &self.rotation {
+            r.page(current, group, self.jump_degrees, forward)
+        } else {
+            layout::page_target(current, total, group, self.jump_frames, forward)
+        };
         if target == current { return; }
         if monitoring {
             self.select_monitor_image(self.monitor_image_ids[target]);
@@ -1785,6 +1758,17 @@ impl eframe::App for PumpkinApp {
             }
         }
 
+        if let Some(rx) = &mut self.pending_rotation {
+            use tokio::sync::oneshot::error::TryRecvError;
+            match rx.try_recv() {
+                Ok(rotation) => {
+                    self.rotation = Some(rotation);
+                    self.pending_rotation = None;
+                }
+                Err(TryRecvError::Closed) => self.pending_rotation = None,
+                Err(TryRecvError::Empty) => {}
+            }
+        }
         if self.show_goto_frame {
             self.goto_frame(ctx);
         }

@@ -1,4 +1,4 @@
-use super::{FileSeries, MonitorStatus, PumpkinApp, RightDrag, menus::Dialog, theme};
+use super::{FileSeries, MonitorStatus, PumpkinApp, RightDrag, menus::Dialog, navigation, theme};
 use egui::{Button, Color32, Panel, ScrollArea, Ui};
 use std::path::PathBuf;
 
@@ -304,30 +304,36 @@ impl PumpkinApp {
         let mut grouping = self.hdf5_grouping;
         let mut index = self.frame_index;
         let mut toggle = false;
+        let mut go = None;
         timeline_row(ui, |ui| {
             let mut pos = index / grouping;
             timeline_group(ui, NAVIGATION, |ui| {
                 transport(ui, &mut pos, total.div_ceil(grouping));
             });
             index = pos * grouping;
-            match series {
-                FileSeries::Cbf(s) => {
-                    ui.label(format!("CBF #{}  ({}/{total})", s.files[index].0, index + 1));
-                }
-                FileSeries::Hdf5(..) => {
-                    let end = (index + grouping).min(total) - 1;
-                    let text = if grouping == 1 { format!("Frame {index}") } else { format!("Frames {index}–{end}") };
-                    ui.label(format!("{text}  /  {total} total")).on_hover_text("Frame indices start at 0");
-                    timeline_group(ui, GROUPING, |ui| {
-                        ui.label("Grouping");
-                        ui.add(crate::numeric::entry(&mut grouping, 1..=total)).on_hover_text(
-                            "Sum consecutive frames into one image. Set to 1 to view individual frames.",
-                        );
-                    });
+            let label = navigation::frame_label(series, index, grouping);
+            let text = match series {
+                FileSeries::Cbf(_) => format!("{label}  ({}/{total})", index + 1),
+                FileSeries::Hdf5(..) => format!("{label}  /  {total} total"),
+            };
+            if ui.link(text).on_hover_text("Go to a frame (Ctrl+G)").clicked() {
+                go = Some(false);
+            }
+            if let Some(r) = &self.rotation {
+                if ui.link(r.label(index)).on_hover_text("Go to a rotation angle").clicked() {
+                    go = Some(true);
                 }
             }
+            if matches!(series, FileSeries::Hdf5(..)) {
+                timeline_group(ui, GROUPING, |ui| {
+                    ui.label("Grouping");
+                    ui.add(crate::numeric::entry(&mut grouping, 1..=total))
+                        .on_hover_text("Sum consecutive frames into one image. Set to 1 to view individual frames.");
+                });
+            }
             timeline_group(ui, PAGING, |ui| {
-                jump_control(ui, &mut self.jump_frames, &mut index, total, grouping);
+                let angle = self.rotation.as_ref().map(|r| (r, &mut self.jump_by_angle, &mut self.jump_degrees));
+                jump_control(ui, &mut self.jump_frames, &mut index, total, grouping, angle);
             });
             timeline_group(ui, PLAYBACK, |ui| {
                 toggle = ui
@@ -350,7 +356,13 @@ impl PumpkinApp {
                 }
             }
         });
-        let axis = scrubber(ui, &mut index, total, grouping);
+        let axis = scrubber(ui, &mut index, total, grouping, |i| {
+            navigation::preview(series, self.rotation.as_ref(), i, grouping)
+        });
+        if let Some(angle) = go {
+            self.open_frame_dialog();
+            self.goto_angle = angle;
+        }
         index = index / grouping * grouping;
         if index != self.frame_index || grouping != self.hdf5_grouping {
             self.hdf5_grouping = grouping;
@@ -386,10 +398,10 @@ impl PumpkinApp {
                 ui.label(format!("{} images", ids.len()));
             });
             timeline_group(ui, PAGING, |ui| {
-                jump_control(ui, &mut self.jump_frames, &mut pos, ids.len(), 1);
+                jump_control(ui, &mut self.jump_frames, &mut pos, ids.len(), 1, None);
             });
         });
-        scrubber(ui, &mut pos, ids.len(), 1);
+        scrubber(ui, &mut pos, ids.len(), 1, |i| format!("Image {}", ids[i]));
         if pos != old {
             self.select_monitor_image(ids[pos]);
         }
@@ -453,9 +465,33 @@ pub(super) fn page_target(current: usize, total: usize, group: usize, jump: usiz
     target * group
 }
 
-fn jump_control(ui: &mut Ui, frames: &mut usize, pos: &mut usize, total: usize, group: usize) {
-    ui.label("Jump");
-    let back = page_target(*pos, total, group, *frames, false);
+fn jump_control(
+    ui: &mut Ui,
+    frames: &mut usize,
+    pos: &mut usize,
+    total: usize,
+    group: usize,
+    angle: Option<(&crate::rotation::Rotation, &mut bool, &mut f64)>,
+) {
+    let angular = if let Some((r, enabled, degrees)) = angle {
+        egui::ComboBox::from_id_salt("jump_unit")
+            .width(76.)
+            .selected_text(if *enabled { "Degrees" } else { "Frames" })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(enabled, false, "Frames");
+                ui.selectable_value(enabled, true, "Degrees");
+            })
+            .response
+            .on_hover_text("Units for the jump buttons and Page Up / Down");
+        (*enabled).then_some((r, degrees))
+    } else {
+        ui.label("Jump");
+        None
+    };
+    let back = match &angular {
+        Some((r, d)) => r.page(*pos, group, **d, false),
+        None => page_target(*pos, total, group, *frames, false),
+    };
     if ui
         .add_enabled(*pos != back, Button::new("◀◀"))
         .on_hover_text("Jump back (Page Up)")
@@ -464,9 +500,14 @@ fn jump_control(ui: &mut Ui, frames: &mut usize, pos: &mut usize, total: usize, 
     {
         *pos = back;
     }
-    ui.add(crate::numeric::entry(frames, 1..=usize::MAX))
-        .on_hover_text("Frames per jump (Page Up or Page Down). Type a number and press Enter.");
-    let next = page_target(*pos, total, group, *frames, true);
+    let next = if let Some((r, degrees)) = angular {
+        ui.add(crate::numeric::entry(degrees, 0.000001..=f64::MAX)).on_hover_text("Degrees per jump along the scan");
+        r.page(*pos, group, *degrees, true)
+    } else {
+        ui.add(crate::numeric::entry(frames, 1..=usize::MAX))
+            .on_hover_text("Frames per jump (Page Up or Page Down). Type a number and press Enter.");
+        page_target(*pos, total, group, *frames, true)
+    };
     if ui
         .add_enabled(*pos != next, Button::new("▶▶"))
         .on_hover_text("Jump forward (Page Down)")
@@ -500,14 +541,20 @@ fn transport(ui: &mut Ui, pos: &mut usize, count: usize) {
     }
 }
 
-fn scrubber(ui: &mut Ui, pos: &mut usize, count: usize, grouping: usize) -> egui::Rangef {
+fn scrubber(
+    ui: &mut Ui,
+    pos: &mut usize,
+    count: usize,
+    grouping: usize,
+    preview: impl FnOnce(usize) -> String,
+) -> egui::Rangef {
     ui.spacing_mut().slider_width = ui.available_width();
     let before = *pos;
     let slider = egui::Slider::new(pos, 0..=count - 1)
         .show_value(false)
         .smart_aim(false)
         .handle_shape(egui::style::HandleShape::Circle);
-    let response = ui.add_enabled(count > grouping, slider).on_hover_text("Click or drag to browse images");
+    let response = ui.add_enabled(count > grouping, slider);
     // Keyboard stepping should advance an entire group while the pointer
     // and chart continue to use individual frame positions.
     if grouping > 1
@@ -520,7 +567,20 @@ fn scrubber(ui: &mut Ui, pos: &mut usize, count: usize, grouping: usize) -> egui
     }
     let rect = response.rect;
     // egui centers a circular handle one radius in from either end.
-    rect.x_range().shrink(rect.height() / 2.5)
+    let axis = rect.x_range().shrink(rect.height() / 2.5);
+    if let Some(pointer) = ui.input(|i| i.pointer.hover_pos())
+        && rect.contains(pointer)
+        && axis.span() > 0.
+    {
+        let index = egui::remap_clamp(pointer.x, axis.min..=axis.max, 0.0..=(count - 1) as f32).round() as usize;
+        let text = preview(index);
+        if response.enabled() {
+            response.on_hover_text_at_pointer(text);
+        } else {
+            response.on_disabled_hover_text(text);
+        }
+    }
+    axis
 }
 
 #[cfg(test)]
@@ -659,13 +719,16 @@ mod tests {
         run(&mut app, vec![]);
         for visible in [false, true, false, true] {
             for pressed in [true, false] {
-                run(&mut app, vec![egui::Event::Key {
-                    key: egui::Key::Tab,
-                    physical_key: None,
-                    pressed,
-                    repeat: false,
-                    modifiers: Default::default(),
-                }]);
+                run(
+                    &mut app,
+                    vec![egui::Event::Key {
+                        key: egui::Key::Tab,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: Default::default(),
+                    }],
+                );
             }
             assert_eq!(app.show_panel, visible);
         }
@@ -853,7 +916,7 @@ mod tests {
         let mut run = |events| {
             let output = crate::run_test_ui(&ctx, egui::RawInput { events, ..Default::default() }, |root| {
                 egui::CentralPanel::default().show(root, |ui| {
-                    ui.horizontal(|ui| jump_control(ui, &mut frames, &mut pos, 103, 1));
+                    ui.horizontal(|ui| jump_control(ui, &mut frames, &mut pos, 103, 1, None));
                 });
             });
             (output, pos)
@@ -903,6 +966,15 @@ mod tests {
         app.hdf5_grouping = 4;
         assert_eq!(jump(&mut app, PageDown), 100);
         assert_eq!(jump(&mut app, PageUp), 48);
+        assert_eq!(jump(&mut app, PageUp), 0);
+        app.rotation = crate::rotation::Rotation::new(
+            "ω",
+            (0..103).map(|i| 20. - i as f64 * 0.5).collect(),
+            (1..=103).map(|i| 20. - i as f64 * 0.5).collect(),
+        );
+        app.jump_by_angle = true;
+        app.jump_degrees = 10.;
+        assert_eq!(jump(&mut app, PageDown), 20);
         assert_eq!(jump(&mut app, PageUp), 0);
     }
 
@@ -1014,6 +1086,81 @@ mod tests {
         assert!(!run(14., Some(egui::Key::F4)));
         assert!(run(15., Some(egui::Key::F4)));
         assert!(!run(16., Some(egui::Key::Escape)));
+    }
+
+    #[test]
+    fn slider_hover_previews_start_without_seeking() {
+        let ctx = Context::default();
+        let mut index = 0;
+        let series = FileSeries::Hdf5("test.h5".into(), 101);
+        let angles = crate::rotation::Rotation::new(
+            "ω",
+            (0..101).map(|i| i as f64 / 10.).collect(),
+            (1..=101).map(|i| i as f64 / 10.).collect(),
+        )
+        .unwrap();
+        let mut run = |time, events| {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900., 400.));
+            let mut point = egui::Pos2::ZERO;
+            let output = crate::run_test_ui(
+                &ctx,
+                egui::RawInput { screen_rect: Some(screen), time: Some(time), events, ..Default::default() },
+                |ui| {
+                    let top = ui.cursor().top();
+                    let axis =
+                        scrubber(ui, &mut index, 101, 10, |i| navigation::preview(&series, Some(&angles), i, 10));
+                    point = egui::pos2(axis.min + 0.43 * axis.span(), top + 8.);
+                },
+            );
+            (point, output)
+        };
+        let (p, _) = run(0., vec![]);
+        run(0.1, vec![egui::Event::PointerMoved(p)]);
+        run(0.5, vec![]);
+        run(1., vec![]);
+        let (_, output) = run(1.2, vec![]);
+        assert_eq!(index, 0);
+        assert!(
+            output
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Frames 40–49 · ω 4.00°"))
+        );
+    }
+
+    #[test]
+    fn angle_dialog_previews_group_and_jumps_on_enter() {
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        app.file_series = Some(FileSeries::Hdf5("test.h5".into(), 100));
+        app.rotation = crate::rotation::Rotation::new(
+            "ω",
+            (0..100).map(|i| i as f64).collect(),
+            (1..=100).map(|i| i as f64).collect(),
+        );
+        app.hdf5_grouping = 10;
+        app.open_frame_dialog();
+        let mut run = |events| {
+            crate::run_test_ui(&ctx, egui::RawInput { events, ..Default::default() }, |_| app.goto_frame(&ctx))
+        };
+        run(vec![]);
+        run(vec![]);
+        let output = run(vec![egui::Event::Text("42.5d".into())]);
+        assert!(
+            output
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Frames 40–49 · ω 40.00°"))
+        );
+        run(vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        }]);
+        assert!(!app.show_goto_frame);
+        assert_eq!(app.frame_index, 40);
     }
 
     #[test]
