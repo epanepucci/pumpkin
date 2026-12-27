@@ -553,6 +553,54 @@ mod tests {
     }
 
     #[test]
+    fn f_left_drag_adjusts_low_foreground_with_inspector_visible() {
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        let frame =
+            crate::cbf_loader::decode_cbf(&crate::cbf_loader::tests::make_cbf(128, 128, &[1; 128 * 128])).unwrap();
+        app.on_new_frame(std::sync::Arc::new(frame));
+        let mut window = eframe::Frame::_new_kittest();
+        let mut run = |app: &mut PumpkinApp, events| {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200., 800.));
+            let _ = crate::run_test_ui(
+                &ctx,
+                egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
+                |ui| app.ui(ui, &mut window),
+            );
+        };
+        for _ in 0..3 {
+            run(&mut app, vec![]);
+        }
+        let a = app.last_viewport_rect.center();
+        let offset = app.view.offset;
+        run(
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::F,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+        );
+        for (mode, initial) in
+            [(RightDrag::Foreground, 8.), (RightDrag::LineProfile, 5.), (RightDrag::Ruler, 6.), (RightDrag::Off, 7.)]
+        {
+            app.right_drag = mode;
+            app.contrast.vmin = 0.;
+            app.contrast.vmax = initial;
+            run(&mut app, vec![egui::Event::PointerMoved(a), press(a, true)]);
+            for dx in 1..=24 {
+                run(&mut app, vec![egui::Event::PointerMoved(a + egui::vec2(dx as f32, 0.))]);
+            }
+            run(&mut app, vec![press(a + egui::vec2(24., 0.), false)]);
+            assert!(app.contrast.vmax < initial - 0.3, "{mode:?}: {}", app.contrast.vmax);
+            assert!(!app.contrast.auto);
+            assert_eq!(app.view.offset, offset);
+        }
+    }
+
+    #[test]
     fn right_drag_only_runs_the_selected_tool() {
         let ctx = Context::default();
         let mut app = test_app(&ctx);

@@ -5,7 +5,7 @@ use egui::{CentralPanel, Context, Key, KeyboardShortcut, Modifiers, Ui};
 use egui_file_dialog::FileDialog;
 use tokio::sync::watch;
 
-use crate::contrast::{ContrastState, AUTO_CONTRAST_MIN_SPAN, auto_contrast, auto_contrast_region};
+use crate::contrast::{ContrastState, auto_contrast, auto_contrast_region};
 use crate::frame::{Frame, FrameMetadata};
 use crate::frame_loader::{FileSeries, FrameLoader, LoadKey};
 use crate::hdf5_loader::Hdf5Series;
@@ -64,6 +64,7 @@ pub struct PumpkinApp {
     frame_generation: u64,
     view: ViewState,
     contrast: ContrastState,
+    foreground_drag_value: Option<f32>,
     overlays: OverlaySettings,
 
     /// Trigger a fit-to-view on the next frame.
@@ -267,6 +268,7 @@ impl PumpkinApp {
             frame_generation: 0,
             view: ViewState::default(),
             contrast,
+            foreground_drag_value: None,
             overlays,
             pending_fit: false,
             last_viewport_rect: egui::Rect::NOTHING,
@@ -1245,11 +1247,17 @@ impl PumpkinApp {
             let dx = response.drag_delta().x;
             if dx != 0.0 {
                 let max = self.effective_saturation() as f32;
-                let min = self.contrast.vmin + AUTO_CONTRAST_MIN_SPAN;
+                let min = (self.contrast.vmin + 1.0).min(max);
+                // The inspector rounds to tenths on every repaint. Accumulate small
+                // pointer movements independently so slow drags still move the slider.
+                let value = self.foreground_drag_value.unwrap_or(self.contrast.vmax);
+                let next = (value * (-dx * CONTRAST_DRAG_SPEED).exp()).clamp(min, max);
+                self.foreground_drag_value = Some(next);
                 self.contrast.auto = false;
-                self.contrast.vmax = (self.contrast.vmax * (-dx * CONTRAST_DRAG_SPEED).exp())
-                    .clamp(min, max.max(min));
+                self.contrast.vmax = (min + ((next - min) * 10.).round() / 10.).min(max);
             }
+        } else {
+            self.foreground_drag_value = None;
         }
 
         let brush_active = mask_open && self.mask_editor.brush_active();
