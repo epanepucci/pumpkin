@@ -24,6 +24,7 @@ mod navigation;
 mod ruler;
 mod profile;
 mod theme;
+mod simulation;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum RightDrag {
@@ -75,6 +76,7 @@ pub struct PumpkinApp {
     last_viewport_rect: egui::Rect,
 
     dcu_url: String,
+    sim: simulation::Panel,
     poll_period_ms: u64,
     /// Poll period used when the window is visible but not focused (ms).
     unfocused_poll_period_ms: u64,
@@ -284,6 +286,7 @@ impl PumpkinApp {
             pending_fit: false,
             last_viewport_rect: egui::Rect::NOTHING,
             dcu_url,
+            sim: Default::default(),
             poll_period_ms,
             unfocused_poll_period_ms,
             monitor_pause_ms,
@@ -866,7 +869,9 @@ impl PumpkinApp {
         self.monitor_frames = batch.frames;
 
         if new_series {
-            if let (Some(db), Some(pattern)) = (self.data_browser.as_mut(), self.monitor_series_meta.name_pattern.as_deref()) {
+            if !self.simulated()
+                && let (Some(db), Some(pattern)) = (self.data_browser.as_mut(), self.monitor_series_meta.name_pattern.as_deref())
+            {
                 db.record_monitored(pattern, batch.series_id);
             }
             // New series: always go live, discard any on-demand or remote HDF5 selection.
@@ -915,11 +920,13 @@ impl PumpkinApp {
     }
 
     fn connect(&mut self) {
+        if self.sim.pending.is_some() { return; }
+        self.monitor_series_meta = Default::default();
         self.on_demand_active = false;
         self.last_interaction_time = None;
         self.set_series(None, 0);
         let cfg = MonitorConfig {
-            dcu_url: self.dcu_url.clone(),
+            dcu_url: self.monitor_url().to_owned(),
             api_version: "1.8.0".to_string(),
         };
         let (period_tx, period_rx) = tokio::sync::watch::channel(self.poll_period_ms);
@@ -1081,7 +1088,7 @@ impl PumpkinApp {
             eprintln!("On-demand: no active series, ignoring request for image {image_id}");
             return;
         };
-        let url = format!("{}/monitor/api/1.8.0/images/{}/{}", self.dcu_url, series_id, image_id);
+        let url = format!("{}/monitor/api/1.8.0/images/{}/{}", self.monitor_url(), series_id, image_id);
         eprintln!("On-demand: spawning fetch for {series_id}/{image_id} via {url}");
         let meta = self.monitor_series_meta.clone();
         let (mut tx, rx) = tokio::sync::oneshot::channel();
@@ -1739,6 +1746,7 @@ impl eframe::App for PumpkinApp {
             }
         }
 
+        self.show_simulator(ctx);
         self.show_dialog(ctx);
         if !editing && self.file_series.is_some() && ctx.input_mut(|i| i.consume_shortcut(&goto_shortcut)) {
             self.open_frame_dialog();

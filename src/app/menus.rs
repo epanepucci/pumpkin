@@ -45,12 +45,16 @@ impl PumpkinApp {
                     .on_hover_text("Save/copy just the part of the image shown in the viewport");
             }
             Dialog::Connection => {
-                ui.horizontal(|ui| {
-                    ui.label("DCU URL:");
-                    ui.add_enabled(!self.connected, egui::TextEdit::singleline(&mut self.dcu_url))
-                        .on_disabled_hover_text("Disconnect before changing the address")
-                        .on_hover_text("Base URL of the detector control unit");
-                });
+                if let Some(server) = &self.sim.server {
+                    ui.label(format!("Simulated detector · {}", server.url));
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.label("DCU URL:");
+                        ui.add_enabled(!self.connected, egui::TextEdit::singleline(&mut self.dcu_url))
+                            .on_disabled_hover_text("Disconnect before changing the address")
+                            .on_hover_text("Base URL of the detector control unit");
+                    });
+                }
                 if self.connected {
                     if ui
                         .button("Disconnect")
@@ -60,7 +64,10 @@ impl PumpkinApp {
                         self.disconnect();
                     }
                 } else if ui
-                    .add_enabled(!self.dcu_url.trim().is_empty(), Button::new("Connect"))
+                    .add_enabled(
+                        !self.monitor_url().trim().is_empty() && self.sim.pending.is_none(),
+                        Button::new("Connect"),
+                    )
                     .on_disabled_hover_text("Enter the detector URL first")
                     .on_hover_text("Start monitoring the detector at this address")
                     .clicked()
@@ -198,6 +205,9 @@ impl PumpkinApp {
                     .on_hover_text("Show pixel coordinates and intensity under the pointer");
             });
             ui.menu_button("Detector", |ui| {
+                if item(ui, "Simulator…", "", true) {
+                    self.sim.open = true;
+                }
                 if item(ui, "Connection…", "", true) {
                     self.dialog = Some(Dialog::Connection);
                 }
@@ -215,7 +225,7 @@ impl PumpkinApp {
                 }
             });
             ui.menu_button("Tools", |ui| {
-                if self.eiger_tools_enabled && item(ui, "Pixel mask editor…", "", true) {
+                if self.can_edit_detector() && item(ui, "Pixel mask editor…", "", true) {
                     self.enter_mask_editor();
                 }
                 if item(ui, "Preferences…", "", true) {

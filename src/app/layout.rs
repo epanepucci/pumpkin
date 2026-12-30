@@ -67,7 +67,7 @@ impl PumpkinApp {
     }
 
     pub(super) fn enter_mask_editor(&mut self) {
-        if !self.eiger_tools_enabled || self.mask_return_view.is_some() {
+        if !self.can_edit_detector() || self.mask_return_view.is_some() {
             return;
         }
         self.dialog = None;
@@ -201,7 +201,7 @@ impl PumpkinApp {
             }
             ui.toggle_value(&mut self.show_inspector, "Inspector")
                 .on_hover_text("Show or hide contrast, overlays and metadata");
-            if self.eiger_tools_enabled {
+            if self.can_edit_detector() {
                 let label = if self.mask_editor.unsaved() { "Mask •" } else { "Mask" };
                 if ui.button(label).on_hover_text("Open the detector pixel mask editor").clicked() {
                     self.enter_mask_editor();
@@ -264,6 +264,16 @@ impl PumpkinApp {
     }
 
     fn monitor_status(&mut self, ui: &mut Ui) {
+        if self.simulated() {
+            let badge = egui::RichText::new("SIMULATED").strong().color(Color32::from_rgb(205, 160, 255));
+            if self.sim.server.is_some() {
+                if ui.button(badge).on_hover_text("Open virtual detector controls").clicked() {
+                    self.sim.open = true;
+                }
+            } else {
+                ui.label(badge);
+            }
+        }
         if !self.connected {
             ui.label(if self.file_series.is_some() { "File" } else { "Disconnected" });
             if ui.button("Connect…").on_hover_text("Enter the detector address to start monitoring").clicked() {
@@ -285,7 +295,7 @@ impl PumpkinApp {
         } else {
             ("LIVE", Color32::LIGHT_GREEN)
         };
-        ui.colored_label(color, label).on_hover_text(&self.dcu_url);
+        ui.colored_label(color, label).on_hover_text(self.monitor_url());
         if self.on_demand_active || self.monitor_hold || self.interaction_paused() {
             if ui.button("Go live").on_hover_text("Resume monitoring the latest detector image").clicked() {
                 self.stop_movie_and_resume_monitoring();
@@ -378,8 +388,11 @@ impl PumpkinApp {
 
     fn monitor_timeline(&mut self, ui: &mut Ui) {
         let ids = &self.monitor_image_ids;
-        let mut pos = ids.iter().position(|id| Some(*id) == self.monitor_selected_id).unwrap_or(ids.len() - 1);
+        let selected = ids.iter().position(|id| Some(*id) == self.monitor_selected_id);
+        let expired = self.on_demand_active && selected.is_none();
+        let mut pos = selected.unwrap_or(if expired { 0 } else { ids.len() - 1 });
         let old = pos;
+        let mut picked = false;
         timeline_row(ui, |ui| {
             timeline_group(ui, NAVIGATION, |ui| {
                 transport(ui, &mut pos, ids.len());
@@ -387,10 +400,17 @@ impl PumpkinApp {
             timeline_group(ui, GROUPING, |ui| {
                 ui.label(format!("Series {}    Image", self.monitor_series_id.unwrap_or_default()));
                 egui::ComboBox::from_id_salt("monitor_id")
-                    .selected_text(ids[pos].to_string())
+                    .selected_text(if expired {
+                        format!("{} (expired)", self.monitor_selected_id.unwrap_or_default())
+                    } else {
+                        ids[pos].to_string()
+                    })
                     .show_ui(ui, |ui| {
                         for (i, id) in ids.iter().enumerate().rev() {
-                            ui.selectable_value(&mut pos, i, id.to_string());
+                            if ui.selectable_label(!expired && i == pos, id.to_string()).clicked() {
+                                pos = i;
+                                picked = true;
+                            }
                         }
                     })
                     .response
@@ -402,7 +422,7 @@ impl PumpkinApp {
             });
         });
         scrubber(ui, &mut pos, ids.len(), 1, |i| format!("Image {}", ids[i]));
-        if pos != old {
+        if pos != old || picked {
             self.select_monitor_image(ids[pos]);
         }
     }
@@ -610,6 +630,74 @@ mod tests {
             None,
             false,
         )
+    }
+
+    #[tokio::test]
+    async fn simulator_history_selection_and_reconnect_use_local_url() {
+        use crate::simulator::{self, Options, Synthetic};
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        app.dcu_url = "http://configured-detector.invalid".into();
+        app.eiger_tools_enabled = true;
+        app.poll_period_ms = 20;
+        app.sim.server = Some(
+            simulator::start(Options {
+                fps: 0.01,
+                buffer: 3,
+                synthetic: Synthetic { size: 128, ..Options::default().synthetic },
+                ..Default::default()
+            })
+            .await
+            .unwrap(),
+        );
+        let clock = app.sim.server.as_ref().unwrap().detector.clone();
+        clock.lock().unwrap().advance(3);
+        assert!(!app.can_edit_detector());
+        app.connect();
+        async fn receive(app: &mut PumpkinApp) {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while !app.poll_new_frame() {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+        receive(&mut app).await;
+        assert_eq!(app.monitor_selected_id, Some(2));
+        app.select_monitor_image(0);
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while app.history_request.is_some() {
+                app.poll_history();
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(app.frame.as_ref().unwrap().metadata.image_number, Some(0));
+        clock.lock().unwrap().advance(4);
+        receive(&mut app).await;
+        assert_eq!(app.monitor_image_ids, [4, 5, 6]);
+        assert_eq!(app.frame.as_ref().unwrap().metadata.image_number, Some(0));
+        app.stop_movie_and_resume_monitoring();
+        assert_eq!(app.frame.as_ref().unwrap().metadata.image_number, Some(6));
+        app.select_monitor_image(5);
+        {
+            let mut d = clock.lock().unwrap();
+            d.next_series();
+            d.advance(1);
+        }
+        receive(&mut app).await;
+        assert!(!app.on_demand_active);
+        assert_eq!(app.monitor_series_id, Some(2));
+        app.disconnect();
+        clock.lock().unwrap().advance(2);
+        app.connect();
+        receive(&mut app).await;
+        assert_eq!(app.monitor_selected_id, Some(2));
+        app.disconnect();
+        app.sim.server = None;
+        assert_eq!(app.monitor_url(), "http://configured-detector.invalid");
     }
 
     #[test]
