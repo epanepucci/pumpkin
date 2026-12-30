@@ -23,7 +23,7 @@ CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 ICONSET_DIR="$BUILD_DIR/$APP_NAME.iconset"
-ICON_SOURCE="$REPO_ROOT/artwork/mrs-pumpkin-head.png"
+ICON_SOURCE="$REPO_ROOT/artwork/pumpkin.png"
 
 TARGET=""
 if [[ "${1:-}" == "--target" ]]; then

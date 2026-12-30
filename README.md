@@ -1,4 +1,4 @@
-# Pumpkin — X-ray Diffraction Viewer
+# <img src="artwork/pumpkin.svg" width="36" alt="" align="absmiddle"> Pumpkin — X-ray Diffraction Viewer
 
 A desktop application for viewing X-ray diffraction images from DECTRIS EIGER detectors, built with Rust and egui.
 

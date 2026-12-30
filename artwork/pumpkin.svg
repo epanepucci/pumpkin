@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" fill="#ff7100">
+  <title>Pumpkin diffraction logo</title>
+  <path d="M46 16 52 4h7l-6 12z"/>
+  <circle cx="37.5" cy="26" r="4.75"/>
+  <circle cx="58.5" cy="26" r="4.75"/>
+  <circle cx="17.5" cy="45" r="6.25"/>
+  <circle cx="37.5" cy="45" r="8.5"/>
+  <circle cx="58.5" cy="45" r="8.5"/>
+  <circle cx="78.5" cy="45" r="6.25"/>
+  <circle cx="17.5" cy="66" r="6.25"/>
+  <circle cx="37.5" cy="66" r="9"/>
+  <circle cx="58.5" cy="66" r="9"/>
+  <circle cx="78.5" cy="66" r="6.25"/>
+  <circle cx="37.5" cy="87" r="4.75"/>
+  <circle cx="58.5" cy="87" r="4.75"/>
+</svg>

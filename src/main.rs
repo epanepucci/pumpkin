@@ -272,6 +272,7 @@ fn main() -> anyhow::Result<()> {
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Pumpkin — X-ray diffraction viewer")
+            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../artwork/pumpkin-256.png"))?)
             .with_inner_size([1280.0, 900.0])
             .with_min_inner_size([640.0, 480.0]),
         renderer: eframe::Renderer::Wgpu,
