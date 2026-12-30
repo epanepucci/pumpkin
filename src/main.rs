@@ -22,6 +22,7 @@ mod monitor_prefetch;
 mod numeric;
 mod recent_files;
 mod remote;
+mod simulator;
 mod text;
 mod tiff_loader;
 mod tools_lock;
@@ -40,6 +41,9 @@ use crate::image_render::Colormap;
 #[derive(Parser)]
 #[command(name = "pumpkin", about = "X-ray diffraction viewer")]
 struct Args {
+    #[command(subcommand)]
+    command: Option<Command>,
+
     /// Base URL of the DCU; if given, connects automatically on startup.
     /// Overrides the config file value.
     #[arg(long)]
@@ -58,6 +62,12 @@ struct Args {
     /// its hash, and exit.
     #[arg(long)]
     hash_password: bool,
+}
+
+#[derive(clap::Subcommand)]
+enum Command {
+    /// Serve a simulated EIGER monitor on localhost without opening the GUI.
+    Simulate(simulator::Options),
 }
 
 /// Ensure HDF5_PLUGIN_PATH points to an existing directory.
@@ -164,6 +174,10 @@ fn main() -> anyhow::Result<()> {
 
     // Must be called before any HDF5 operations and before threads are spawned.
     setup_hdf5_plugin_path(cfg.hdf5_plugin_path.as_deref());
+
+    if let Some(Command::Simulate(options)) = args.command {
+        return tokio::runtime::Runtime::new()?.block_on(simulator::run(options));
+    }
 
     // CLI args take precedence over config file values.
     let dcu_url_from_cli = args.dcu_url.is_some();
