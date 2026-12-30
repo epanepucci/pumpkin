@@ -83,6 +83,14 @@ When `--dcu-url` is given on the command line, pumpkin connects automatically on
 
 The password-protected **Tools → Pixel mask editor** is available when a DCU URL is set, with `--dcu-url` or `dcu_url` in the config file.
 
+### Test live monitoring offline
+
+Open **Detector → Simulator… → Start simulator** for synthetic diffraction
+images, or choose an HDF5 or CBF dataset to replay. To run the simulator
+separately, start `pumpkin simulate --loop` and connect a viewer with
+`pumpkin --dcu-url http://127.0.0.1:8081`. See the [manual](MANUAL.md#testing-live-monitoring-without-a-detector)
+for acquisition controls and fault simulation.
+
 ## Configuration
 
 Pumpkin reads `~/.config/pumpkin/config.toml` by default (or the path given by `--config`). All fields are optional.

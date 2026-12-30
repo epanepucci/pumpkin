@@ -257,6 +257,51 @@ Pumpkin polls the DCU and shows the newest frame as it arrives.
 Each new detector series is added to the **Recent scans** list of the data
 browser.
 
+### Testing live monitoring without a detector
+
+Disconnect from any detector and close the mask editor. Choose **Detector →
+Simulator…** and click **Start simulator**. Pumpkin connects to a local HTTP
+server and marks the viewer **SIMULATED**. The default collection repeats
+3,600 synthetic frames at 10 frames per second with a 100-image buffer.
+Port 0 picks an available local port. The synthetic spots are for visual
+testing and do not model a crystal.
+
+To replay real images, choose **Browse HDF5 or CBF…** before starting.
+Select a master, a linked HDF5 data file or a member of a numbered CBF series.
+Replay starts at the selected image (the first linked frame for a data file)
+and runs to the end. **First** and **Last** override that range using inclusive,
+zero-based dataset positions. Each new series starts at image ID 0. Clear
+**Increment series ID on repeat** to keep numbering continuously across loops.
+
+* **Pause** in the viewer freezes viewing while acquisition continues. Try
+  browsing an older image until it expires, then choose **Go live**.
+* **Pause acquisition** stops the source clock. Use **Step** to advance one
+  image, **Empty buffer** to test waiting for data, or **Next series** to
+  test a collection change.
+* **Advanced simulation** can delay requests, add jitter, return HTTP errors,
+  drop images, interrupt service or corrupt the next TIFF. To test missing
+  metadata, enable that option before starting a new series.
+* Closing the window leaves acquisition running. Click **SIMULATED** to reopen
+  it. **Stop simulator** disconnects the viewer and leaves the configured
+  detector address unchanged. Embedded simulation skips Recent scans.
+
+For separate server and viewer processes, run these in two terminals.
+
+```sh
+pumpkin simulate --file scan_master.h5 --fps 20 --buffer 100 --loop
+pumpkin --dcu-url http://127.0.0.1:8081
+```
+
+Omit `--file` for synthetic images. Without `--loop` the server retains the
+last buffer after one pass. See `pumpkin simulate --help` for all options.
+If automatic connection is disabled, click **Connect** in the viewer.
+
+The server listens only on IPv4 localhost and implements the SIMPLON monitor
+and metadata requests Pumpkin uses. Local clients can read replayed images
+without credentials. Frames are encoded on demand as 16-bit TIFFs. Acquisition
+speed controls which IDs are available, while polling and decoding determine
+how many you see. This mode does not measure detector throughput.
+
 ## 7. Browsing a dataset
 
 For a multi-frame HDF5 or CBF series, the bottom timeline shows:
