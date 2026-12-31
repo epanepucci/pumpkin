@@ -25,6 +25,7 @@ mod navigation;
 mod ruler;
 mod profile;
 mod theme;
+mod tour;
 mod simulation;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -165,6 +166,7 @@ pub struct PumpkinApp {
     show_inspector: bool,
     monitor_hold: bool,
     help_tab: Option<help::Tab>,
+    tour: Option<tour::Tour>,
     show_panel: bool,
     text_edit_focused: bool,
     dialog: Option<menus::Dialog>,
@@ -341,6 +343,7 @@ impl PumpkinApp {
             show_inspector: true,
             monitor_hold: false,
             help_tab: None,
+            tour: None,
             show_panel: true,
             text_edit_focused: false,
             dialog: None,
@@ -1095,7 +1098,7 @@ impl PumpkinApp {
 
         // Intensity profiles take a strip under and to the right of the image.
         let s = crate::projections::PLOT_SIZE;
-        let profiles = self.overlays.show_projections
+        let profiles = !self.demonstrating() && self.overlays.show_projections
             && self.frame.is_some()
             && available.width() > 3.0 * s
             && available.height() > 3.0 * s;
@@ -1229,7 +1232,7 @@ impl PumpkinApp {
         }
 
         // Handle pan + zoom input.
-        let view_changed = viewport::handle_input(&mut self.view, &response, Some(frame), self.zoom_speed, !contrast_drag && !brush_active);
+        let view_changed = self.tour.is_none() && viewport::handle_input(&mut self.view, &response, Some(frame), self.zoom_speed, !contrast_drag && !brush_active);
         if view_changed {
             if self.connected {
                 self.last_interaction_time = Some(std::time::Instant::now());
@@ -1241,10 +1244,6 @@ impl PumpkinApp {
                     self.contrast.vmax = vmax;
                 }
             }
-        }
-
-        if let Some(painter) = status {
-            self.paint_status(painter, frame, response.hover_pos());
         }
 
         let measuring = right_drag == RightDrag::Ruler;
@@ -1269,6 +1268,14 @@ impl PumpkinApp {
             }
         }
 
+        let preview = self.tour.as_mut().filter(|t| t.step().demo())
+            .map(|t| t.preview(ctx, available, frame.width, frame.height));
+        let view = preview.as_ref().unwrap_or(&self.view);
+        let hover = self.tour.as_ref().and_then(|t| t.pointer()).or_else(|| response.hover_pos());
+        if let Some(painter) = status {
+            self.paint_status(painter, frame, hover, view);
+        }
+
         let mask_texture = if mask_open { self.mask_editor.texture(ctx) } else { None };
 
         let prefetched_id = if mask_only {
@@ -1282,14 +1289,17 @@ impl PumpkinApp {
         };
 
         let params = self.tone_params();
-        let scale = self.view.zoom * ctx.pixels_per_point();
+        let scale = view.zoom * ctx.pixels_per_point();
         let reduced = if mask_only || self.cleaner.as_ref().is_some_and(|c| c.needs_original_texture()) {
             None
         } else {
             self.pyramid.texture(ctx, frame, self.frame_generation, params, self.contrast.downsampling, scale)
         };
         // Avoid uploading the full image while zoomed out unless the loupe needs it.
-        let z_held = ctx.input(|i| i.key_down(egui::Key::Z) && !i.modifiers.command);
+        let z_held = available.width().min(available.height()) >= 208. && self.tour.as_ref().map_or_else(
+            || ctx.input(|i| i.key_down(egui::Key::Z) && !i.modifiers.command),
+            |t| t.step() == tour::Step::Loupe,
+        );
         let mut original = prefetched_id;
         if original.is_none() && (reduced.is_none() || z_held) {
             original = self.image_texture.update(ctx, frame, self.frame_generation, params).map(|t| t.id());
@@ -1298,8 +1308,8 @@ impl PumpkinApp {
 
         // Compute where the image should be rendered on screen.
         let image_screen_rect = egui::Rect::from_min_size(
-            available.min - egui::Vec2::new(self.view.offset.x * self.view.zoom, self.view.offset.y * self.view.zoom),
-            egui::Vec2::new(frame.width as f32 * self.view.zoom, frame.height as f32 * self.view.zoom),
+            available.min - egui::Vec2::new(view.offset.x * view.zoom, view.offset.y * view.zoom),
+            egui::Vec2::new(frame.width as f32 * view.zoom, frame.height as f32 * view.zoom),
         );
 
         // Clip the drawn image to the viewport area.
@@ -1324,10 +1334,10 @@ impl PumpkinApp {
         }
 
         // Draw overlays.
-        viewport::draw_overlays(&painter, &self.view, available, frame, &self.overlays);
+        viewport::draw_overlays(&painter, view, available, frame, &self.overlays);
 
         if let Some((bottom, right)) = profile_rects {
-            let region = crate::projections::visible_region(&self.view, available, frame.width, frame.height);
+            let region = crate::projections::visible_region(view, available, frame.width, frame.height);
             let key = ProjectionsKey {
                 frame: Arc::as_ptr(frame) as usize,
                 generation: self.frame_generation,
@@ -1341,7 +1351,7 @@ impl PumpkinApp {
                 self.projections_cache = Some((key, p));
             }
             let hover = response.hover_pos().and_then(|pos| {
-                let img = self.view.screen_to_image(pos, available.min);
+                let img = view.screen_to_image(pos, available.min);
                 (img.x >= 0.0 && img.y >= 0.0 && img.x < frame.width as f32 && img.y < frame.height as f32)
                     .then(|| (img.x as usize, img.y as usize))
             });
@@ -1349,7 +1359,7 @@ impl PumpkinApp {
                 crate::projections::draw(
                     ui.painter(),
                     p,
-                    &self.view,
+                    view,
                     available.min,
                     bottom,
                     right,
@@ -1370,7 +1380,7 @@ impl PumpkinApp {
 
         if brush_active {
             if let Some(hover) = response.hover_pos() {
-                self.mask_editor.draw_cursor(&painter, &self.view, available.min, hover);
+                self.mask_editor.draw_cursor(&painter, view, available.min, hover);
             }
         }
 
@@ -1389,7 +1399,7 @@ impl PumpkinApp {
         // tooltip_rect is saved so the loupe can avoid overlapping it.
         let mut tooltip_rect: Option<egui::Rect> = None;
         if self.show_tooltip && let Some(hover) = response.hover_pos() {
-            let img_pos = self.view.screen_to_image(hover, available.min);
+            let img_pos = view.screen_to_image(hover, available.min);
             let ix = img_pos.x.floor() as i64;
             let iy = img_pos.y.floor() as i64;
             if ix >= 0 && iy >= 0 && ix < frame.width as i64 && iy < frame.height as i64 {
@@ -1435,8 +1445,8 @@ impl PumpkinApp {
 
         // Loupe (magnifying glass): hold Z to see a zoomed region around the cursor.
         if z_held && let Some(original_id) = original {
-            if let Some(hover) = response.hover_pos() {
-                let img_pos = self.view.screen_to_image(hover, available.min);
+            if let Some(hover) = hover {
+                let img_pos = view.screen_to_image(hover, available.min);
                 let ix = img_pos.x;
                 let iy = img_pos.y;
                 if ix >= 0.0 && iy >= 0.0 && ix < frame.width as f32 && iy < frame.height as f32 {
@@ -1534,6 +1544,9 @@ impl PumpkinApp {
             }
         }
 
+        if preview.is_some() {
+            return;
+        }
         if measuring {
             self.ruler.paint(&painter, &self.view, frame);
             return;
@@ -1630,6 +1643,9 @@ impl PumpkinApp {
 impl eframe::App for PumpkinApp {
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &root.ctx().clone();
+        if let Some(tour) = &mut self.tour {
+            tour.prepare(ctx);
+        }
         let quit_shortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Q);
         let next_image_shortcut = KeyboardShortcut::new(Modifiers::NONE, Key::ArrowRight);
         let previous_image_shortcut = KeyboardShortcut::new(Modifiers::NONE, Key::ArrowLeft);
@@ -2002,8 +2018,12 @@ impl eframe::App for PumpkinApp {
                 self.cleaner = None;
             }
         });
-        if !editing && self.right_drag == RightDrag::LineProfile {
+        if !editing && self.tour.is_none() && self.right_drag == RightDrag::LineProfile {
             self.show_line_profile_window(ctx);
+        }
+        if self.tour.as_mut().is_some_and(|t| t.show(ctx)) {
+            self.tour = None;
+            ctx.request_repaint();
         }
         // egui clears focus on Escape before the next ui pass begins.
         self.text_edit_focused = Self::editing_text(ctx);

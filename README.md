@@ -10,6 +10,7 @@ A desktop application for viewing X-ray diffraction images from DECTRIS EIGER de
 
 ## Features
 
+- **App tour** — choose **Help → App tour** for a guided walkthrough. Open an image first to see zoom, pan and loupe demonstrations.
 - **Live monitoring** — polls a DECTRIS DCU (Data Collection Unit) via the SIMPLON API and displays frames as they arrive
 - **File browser** — open an NXmx master, a linked `*_data_<number>.h5` file or a numbered CBF sequence. Opening a data file jumps to its first frame in the full series. The bottom timeline supports scrubbing and playback
 - **Data browser** — hierarchical beamline archive browser with configurable folder layouts; discovers proposals via OS group membership

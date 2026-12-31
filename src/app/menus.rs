@@ -1,4 +1,4 @@
-use super::{PumpkinApp, theme::Sidebar};
+use super::{PumpkinApp, theme::Sidebar, tour::Step};
 use egui::{Button, Context, Ui};
 
 #[derive(Clone, Copy)]
@@ -139,16 +139,21 @@ impl PumpkinApp {
         let crowded = width < 860.0 && (self.connected || self.simulated() || self.frame_error.is_some());
         egui::MenuBar::new().ui(ui, |ui| {
             if self.data_browser.is_some() {
-                panel_toggle(ui, &mut self.show_browser, Sidebar::Browser, compact);
+                let rect = panel_toggle(ui, &mut self.show_browser, Sidebar::Browser, compact);
+                self.spotlight(Step::Browser, ui, rect);
             }
             if crowded {
                 let menu = if self.mask_editor.unsaved() { "Menu •" } else { "Menu" };
-                ui.menu_button(menu, |ui| self.commands(ui));
+                let rect = ui.menu_button(menu, |ui| self.commands(ui)).response.rect;
+                for step in [Step::File, Step::View, Step::Image, Step::Detector, Step::Tools] {
+                    self.spotlight(step, ui, rect);
+                }
             } else {
                 self.commands(ui);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                panel_toggle(ui, &mut self.show_inspector, Sidebar::Inspector, compact);
+                let rect = panel_toggle(ui, &mut self.show_inspector, Sidebar::Inspector, compact);
+                self.spotlight(Step::Inspector, ui, rect);
                 ui.separator();
                 self.monitor_status(ui);
             });
@@ -167,7 +172,7 @@ impl PumpkinApp {
 
     fn commands(&mut self, ui: &mut Ui) {
         let image = self.frame.is_some();
-        ui.menu_button("File", |ui| {
+        let menu = ui.menu_button("File", |ui| {
             if item(ui, "Open…", "Ctrl+O", true) {
                 self.open_file_dialog();
             }
@@ -185,7 +190,8 @@ impl PumpkinApp {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
         });
-        ui.menu_button("View", |ui| {
+        self.spotlight(Step::File, ui, menu.response.rect);
+        let menu = ui.menu_button("View", |ui| {
             if self.data_browser.is_some() {
                 ui.checkbox(&mut self.show_browser, Sidebar::Browser.name())
                     .on_hover_text("Browse datasets, recent scans and bookmarks");
@@ -212,7 +218,8 @@ impl PumpkinApp {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
             }
         });
-        ui.menu_button("Image", |ui| {
+        self.spotlight(Step::View, ui, menu.response.rect);
+        let menu = ui.menu_button("Image", |ui| {
             if item(ui, "Go to frame or angle…", "Ctrl+G", self.file_series.is_some()) {
                 self.open_frame_dialog();
             }
@@ -230,7 +237,8 @@ impl PumpkinApp {
             ui.checkbox(&mut self.show_tooltip, "Pixel tooltip")
                 .on_hover_text("Show pixel coordinates and intensity under the pointer");
         });
-        ui.menu_button("Detector", |ui| {
+        self.spotlight(Step::Image, ui, menu.response.rect);
+        let menu = ui.menu_button("Detector", |ui| {
             if item(ui, "Simulator…", "", true) {
                 self.sim.open = true;
             }
@@ -250,8 +258,9 @@ impl PumpkinApp {
                 }
             }
         });
+        self.spotlight(Step::Detector, ui, menu.response.rect);
         let tools = if self.mask_editor.unsaved() { "Tools •" } else { "Tools" };
-        ui.menu_button(tools, |ui| {
+        let menu = ui.menu_button(tools, |ui| {
             if self.can_edit_detector() && item(ui, "Pixel mask editor…", "", true) {
                 self.enter_mask_editor();
             }
@@ -259,7 +268,11 @@ impl PumpkinApp {
                 self.dialog = Some(Dialog::Preferences);
             }
         });
+        self.spotlight(Step::Tools, ui, menu.response.rect);
         ui.menu_button("Help", |ui| {
+            if item(ui, "App tour", "", true) {
+                self.start_tour(ui.ctx());
+            }
             if item(ui, "Usage and controls", "? / F10", true) {
                 self.help_tab = Some(super::help::Tab::General);
             }
@@ -296,7 +309,7 @@ fn item(ui: &mut Ui, text: &str, shortcut: &str, enabled: bool) -> bool {
     clicked
 }
 
-fn panel_toggle(ui: &mut Ui, visible: &mut bool, side: Sidebar, compact: bool) {
+fn panel_toggle(ui: &mut Ui, visible: &mut bool, side: Sidebar, compact: bool) -> egui::Rect {
     let name = side.name();
     let font = egui::TextStyle::Button.resolve(ui.style());
     let label = ui.painter().layout_no_wrap(name.into(), font, ui.visuals().text_color());
@@ -319,4 +332,5 @@ fn panel_toggle(ui: &mut Ui, visible: &mut bool, side: Sidebar, compact: bool) {
         ui.painter().galley_with_override_text_color(pos, label, color);
     }
     response.on_hover_text(format!("{} {name}", if *visible { "Hide" } else { "Show" }));
+    rect
 }

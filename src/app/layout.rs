@@ -1,4 +1,4 @@
-use super::{FileSeries, MonitorStatus, PumpkinApp, navigation, theme};
+use super::{FileSeries, MonitorStatus, PumpkinApp, navigation, theme, tour::Step};
 use egui::{Button, Color32, Panel, ScrollArea, Ui};
 use std::path::PathBuf;
 
@@ -10,11 +10,12 @@ impl PumpkinApp {
         if self.mask_return_view.is_none() {
             Panel::top("menu_bar").show(root, |ui| self.menus(ui));
         }
+        let demo = self.demonstrating();
         let status = Panel::bottom("status")
             .exact_size(24.0)
             .show(root, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if self.frame.is_some() && self.mask_return_view.is_none() {
+                    if !demo && self.frame.is_some() && self.mask_return_view.is_none() {
                         ui.menu_button(format!("{:.1}%", self.view.zoom * 100.0), |ui| self.zoom_menu(ui))
                             .response
                             .on_hover_text("Fit image or show actual size");
@@ -24,13 +25,19 @@ impl PumpkinApp {
                 .inner
             })
             .inner;
+        self.spotlight(Step::Status, root, status.clip_rect());
+        if demo {
+            Panel::bottom("tour_space").exact_size(175.).show(root, |_| {});
+            return (None, Some(status));
+        }
         if self.mask_return_view.is_some() {
             self.mask_workspace(root);
             return (None, Some(status));
         }
         // Let the timeline span the window when the side panels would crowd its controls.
         let narrow = root.available_width() < 800.0;
-        let wide_timeline = root.available_width() < 1000.0 && (self.show_browser || self.show_inspector);
+        let guiding = self.tour.as_ref().is_some_and(|t| t.step().in_inspector());
+        let wide_timeline = root.available_width() < 1000.0 && (self.show_browser || self.show_inspector || guiding);
         if wide_timeline {
             self.timelines(root);
         }
@@ -43,10 +50,12 @@ impl PumpkinApp {
                 ScrollArea::vertical().show(ui, |ui| picked = db.show(ui));
             });
         }
-        if self.show_inspector {
+        if self.show_inspector || guiding {
             Panel::right(("inspector", narrow)).default_size(if narrow { 235.0 } else { 260.0 }).show(root, |ui| {
                 theme::Sidebar::Inspector.heading(ui);
-                ScrollArea::vertical().show(ui, |ui| self.show_inspector_panel(ui));
+                let scroll = ScrollArea::vertical();
+                let scroll = if guiding { scroll.id_salt("tour_inspector") } else { scroll };
+                scroll.show(ui, |ui| self.show_inspector_panel(ui));
             });
         }
         if !wide_timeline {
@@ -57,7 +66,9 @@ impl PumpkinApp {
 
     fn timelines(&mut self, root: &mut Ui) {
         if self.file_series.as_ref().is_some_and(|s| s.len() > 1 || self.dozor_data.is_some()) {
-            let axis = Panel::bottom("frames").show(root, |ui| self.file_timeline(ui)).inner;
+            let timeline = Panel::bottom("frames").show(root, |ui| self.file_timeline(ui));
+            self.spotlight(Step::Timeline, root, timeline.response.rect);
+            let axis = timeline.inner;
             if !self.dozor_collapsed
                 && let (Some(data), Some(series)) = (&self.dozor_data, &self.file_series)
             {
@@ -167,7 +178,13 @@ impl PumpkinApp {
         });
     }
 
-    pub(super) fn paint_status(&self, painter: &egui::Painter, frame: &crate::frame::Frame, hover: Option<egui::Pos2>) {
+    pub(super) fn paint_status(
+        &self,
+        painter: &egui::Painter,
+        frame: &crate::frame::Frame,
+        hover: Option<egui::Pos2>,
+        view: &crate::viewport::ViewState,
+    ) {
         let rect = painter.clip_rect();
         let font = egui::FontId::monospace(12.0);
         let mut info = String::new();
@@ -180,8 +197,8 @@ impl PumpkinApp {
             }
             info.push_str(&format!("{}×{}    ", frame.width, frame.height));
         }
-        if self.mask_return_view.is_some() {
-            info.push_str(&format!("{:.1}%", self.view.zoom * 100.0));
+        if self.mask_return_view.is_some() || self.demonstrating() {
+            info.push_str(&format!("{:.1}%", view.zoom * 100.0));
         }
         let right = painter.text(
             rect.right_center(),
@@ -192,7 +209,7 @@ impl PumpkinApp {
         );
         let text = hover
             .and_then(|pos| {
-                let p = self.view.screen_to_image(pos, self.last_viewport_rect.min);
+                let p = view.screen_to_image(pos, self.last_viewport_rect.min);
                 pixel_readout(frame, p.x, p.y)
             })
             .unwrap_or_else(|| {
@@ -746,6 +763,124 @@ mod tests {
         }
         assert!(!app.line_profile_data.is_empty());
         assert_eq!(app.line_profile_start.unwrap().distance(app.line_profile_end.unwrap()), 40.);
+    }
+
+    #[test]
+    fn tour_from_help_visits_widgets_without_an_image() {
+        let ctx = Context::default();
+        ctx.global_style_mut(|style| style.animation_time = 0.);
+        let mut app = test_app(&ctx);
+        app.show_inspector = false;
+        app.data_browser = None;
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut run = |app: &mut PumpkinApp, events| {
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640., 480.)));
+            crate::run_test_ui(&ctx, egui::RawInput { screen_rect, events, ..Default::default() }, |ui| {
+                app.ui(ui, &mut frame)
+            })
+        };
+        run(&mut app, vec![]);
+        let mut click = |app: &mut PumpkinApp, label| {
+            let pos = text_center(&run(app, vec![]), label);
+            run(app, vec![egui::Event::PointerMoved(pos), press(pos, true)]);
+            run(app, vec![press(pos, false)]);
+            run(app, vec![]);
+            run(app, vec![]);
+        };
+        click(&mut app, "Help");
+        click(&mut app, "App tour");
+        assert_eq!(app.tour.as_ref().unwrap().step(), Step::File);
+        click(&mut app, "Next");
+        assert_eq!(app.tour.as_ref().unwrap().step(), Step::View);
+        click(&mut app, "Back");
+        for step in [
+            Step::File,
+            Step::View,
+            Step::Image,
+            Step::Detector,
+            Step::Tools,
+            Step::Inspector,
+            Step::Interaction,
+            Step::Contrast,
+            Step::Palette,
+            Step::Overlays,
+            Step::Profiles,
+            Step::Metadata,
+        ] {
+            assert_eq!(app.tour.as_ref().unwrap().step(), step);
+            click(&mut app, if step == Step::Metadata { "Finish" } else { "Next" });
+        }
+        assert!(app.tour.is_none() && app.frame.is_none() && !app.show_inspector);
+    }
+
+    #[test]
+    fn image_tour_keys_and_previews_preserve_dataset_and_view() {
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        let frame =
+            crate::cbf_loader::decode_cbf(&crate::cbf_loader::tests::make_cbf(128, 128, &[7; 128 * 128])).unwrap();
+        app.on_new_frame(std::sync::Arc::new(frame));
+        app.file_series = Some(FileSeries::Hdf5("test.h5".into(), 20));
+        app.right_drag = RightDrag::Ruler;
+        let mut window = eframe::Frame::_new_kittest();
+        let mut run = |app: &mut PumpkinApp, time, key: Option<egui::Key>| {
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640., 480.)));
+            let mut input = egui::RawInput { time: Some(time), screen_rect, ..Default::default() };
+            input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().fullscreen = Some(true);
+            input.events.push(egui::Event::PointerMoved(egui::pos2(280., 180.)));
+            if let Some(key) = key {
+                for pressed in [true, false] {
+                    input.events.push(egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: Default::default(),
+                    });
+                }
+            }
+            crate::run_test_ui(&ctx, input, |ui| app.ui(ui, &mut window))
+        };
+        run(&mut app, 0., None);
+        let view = app.view.clone();
+        let original = app.frame.clone().unwrap();
+        app.start_tour(&ctx);
+        run(&mut app, 0.1, Some(egui::Key::Space));
+        run(&mut app, 7.2, None);
+        assert_eq!(app.tour.as_ref().unwrap().step(), Step::Browser);
+        run(&mut app, 7.3, Some(egui::Key::Space));
+        run(&mut app, 15., None);
+        assert_eq!(app.tour.as_ref().unwrap().step(), Step::Browser);
+        for i in 1..=12 {
+            run(&mut app, 15. + i as f64 * 0.05, Some(egui::Key::ArrowRight));
+        }
+        assert_eq!(app.tour.as_ref().unwrap().step(), Step::Timeline);
+        for (i, (step, label)) in
+            [(Step::Status, "Hover"), (Step::Zoom, "Scroll wheel"), (Step::Pan, "Left-drag"), (Step::Loupe, "Hold Z")]
+                .into_iter()
+                .enumerate()
+        {
+            let time = 16. + i as f64 * 4.;
+            run(&mut app, time, Some(egui::Key::ArrowRight));
+            run(&mut app, time + 0.1, None);
+            let output = run(&mut app, time + 2., None);
+            let tour = app.tour.as_ref().unwrap();
+            assert_eq!(tour.step(), step);
+            assert!(text_center(&output, label).y < 480.);
+            assert_eq!(tour.pointer().is_some(), step.demo());
+            assert_eq!((app.view.zoom, app.view.offset), (view.zoom, view.offset));
+        }
+        let output = run(&mut app, 33., Some(egui::Key::Escape));
+        assert!(
+            !output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .iter()
+                .any(|c| matches!(c, egui::ViewportCommand::Fullscreen(_)))
+        );
+        assert!(app.tour.is_none() && app.show_inspector);
+        assert_eq!(app.right_drag, RightDrag::Ruler);
+        assert_eq!(app.frame_index, 0);
+        assert!(std::sync::Arc::ptr_eq(&original, app.frame.as_ref().unwrap()));
     }
 
     #[test]

@@ -77,6 +77,23 @@ Press **F11** to toggle fullscreen. **Esc** also leaves fullscreen. If a dialog,
 menu or text edit is active, **Esc** dismisses or cancels it first. Press **Esc**
 again to leave fullscreen.
 
+### App tour
+
+Choose **Help → App tour** to walk through the menus and Inspector. The
+orange outline marks the control described on the card. If the archive
+browser is configured, the tour also points out its button.
+
+* Use **Next** and **Back** or the right and left arrow keys to move between steps.
+* **Play tour** advances every seven seconds. **Space** toggles automatic
+  advancement. **Exit** or **Esc** ends the tour at any time.
+
+Start with an image open to see additional demonstrations. An orange pointer
+shows where to scroll to zoom, left-drag to pan and hold **Z** for the loupe.
+The card names the gesture being demonstrated. Watch the preview without
+performing the gesture yourself. The tour temporarily rearranges the panels
+and uses a separate view of the image. Your zoom, pan, tool and measurements
+are preserved. Playback and live monitoring can continue during the tour.
+
 ### Dataset metadata
 
 Open **Inspector → Metadata** to see Acquisition, Beam, Geometry and Detector.

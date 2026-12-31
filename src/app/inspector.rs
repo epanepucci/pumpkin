@@ -1,4 +1,4 @@
-use super::{PumpkinApp, RightDrag};
+use super::{PumpkinApp, RightDrag, tour::Step};
 use crate::contrast::{auto_contrast, auto_contrast_region};
 use crate::image_render::Colormap;
 use egui::Ui;
@@ -7,10 +7,11 @@ use std::sync::Arc;
 impl PumpkinApp {
     pub(super) fn show_inspector_panel(&mut self, ui: &mut Ui) {
         ui.heading("Interaction");
-        ui.horizontal_wrapped(|ui| {
+        let interaction = ui.horizontal_wrapped(|ui| {
             ui.label("Right-drag");
             self.drag_selector(ui);
         });
+        self.spotlight(Step::Interaction, ui, interaction.response.rect);
         match self.right_drag {
             RightDrag::Ruler => {
                 ui.horizontal(|ui| {
@@ -24,9 +25,9 @@ impl PumpkinApp {
             _ => {}
         }
         ui.separator();
-        ui.heading("Contrast");
+        let contrast = ui.heading("Contrast");
         self.histogram(ui);
-        ui.horizontal_wrapped(|ui| {
+        let apply = ui.horizontal_wrapped(|ui| {
             ui.label("Apply once");
             if ui
                 .add_enabled(self.frame.is_some(), egui::Button::new("Full image"))
@@ -45,6 +46,7 @@ impl PumpkinApp {
                 self.adjust_contrast(true);
             }
         });
+        self.spotlight(Step::Contrast, ui, contrast.rect.union(apply.response.rect));
         ui.horizontal(|ui| {
             ui.checkbox(&mut self.contrast.auto, "On new frame")
                 .on_hover_text("Recalculate contrast whenever a new frame loads");
@@ -66,7 +68,7 @@ impl PumpkinApp {
         .on_disabled_hover_text("Turn off “On new frame” to adjust contrast manually")
         .on_hover_text("Pixel value mapped to the brightest colour (white point); capped by the saturation threshold");
 
-        egui::ComboBox::from_label("Colormap")
+        let palette = egui::ComboBox::from_label("Colormap")
             .selected_text(self.contrast.colormap.label())
             .show_ui(ui, |ui| {
                 for &cmap in Colormap::ALL {
@@ -79,6 +81,7 @@ impl PumpkinApp {
         // Colormap preview bar — full panel width, 1 px per sample.
         let bar_height = 16.0;
         let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), bar_height), egui::Sense::hover());
+        self.spotlight(Step::Palette, ui, palette.rect.union(rect));
         if ui.is_rect_visible(rect) {
             let painter = ui.painter();
             let n = rect.width().ceil() as usize;
@@ -102,8 +105,10 @@ impl PumpkinApp {
         ui.add_space(4.0);
         ui.collapsing("Advanced contrast", |ui| self.advanced_contrast(ui));
         ui.separator();
-        ui.collapsing("Overlays", |ui| self.overlay_settings(ui));
-        ui.collapsing("Profiles", |ui| self.profile_settings(ui));
+        let header = ui.collapsing("Overlays", |ui| self.overlay_settings(ui));
+        self.spotlight(Step::Overlays, ui, header.header_response.rect);
+        let header = ui.collapsing("Profiles", |ui| self.profile_settings(ui));
+        self.spotlight(Step::Profiles, ui, header.header_response.rect);
         self.metadata_section(ui);
     }
 
@@ -245,15 +250,16 @@ impl PumpkinApp {
         self.right_drag.toggle(RightDrag::Ruler, measuring);
     }
 
-    fn metadata_section(&self, ui: &mut Ui) {
+    fn metadata_section(&mut self, ui: &mut Ui) {
         let id = ui.make_persistent_id("Metadata");
         let mut toggle = false;
         let mut header = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
             .show_header(ui, |ui| {
-                toggle = ui
+                let label = ui
                     .add(egui::Button::new("Metadata").frame(false))
-                    .on_hover_text("Show or hide dataset and detector details")
-                    .clicked();
+                    .on_hover_text("Show or hide dataset and detector details");
+                self.spotlight(Step::Metadata, ui, label.rect);
+                toggle = label.clicked();
                 ui.add_enabled_ui(self.frame.is_some(), |ui| {
                     let plain = copy_icon(ui, false).clicked();
                     let json = copy_icon(ui, true).clicked();

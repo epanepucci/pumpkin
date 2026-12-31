@@ -47,6 +47,10 @@ fn general(ui: &mut egui::Ui) {
             "Use Open in the File menu or the Browser to choose an HDF5 master, a linked data file or a numbered CBF image.",
         ),
         (
+            "App tour",
+            "Choose App tour in Help. Use the arrow keys to move, Space for automatic steps and Esc to exit. Load an image first for zoom, pan and loupe demonstrations.",
+        ),
+        (
             "Arrange the view",
             "Toggle the Browser on the left and Inspector on the right of the menu bar. Click the zoom percentage at bottom right to fit the image or view it at 1:1.",
         ),
