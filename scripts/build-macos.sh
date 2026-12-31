@@ -37,7 +37,7 @@ elif [[ $# -gt 0 ]]; then
     exit 2
 fi
 
-CARGO_ARGS=(build --release)
+CARGO_ARGS=(build --release --locked)
 TARGET_DIR="$REPO_ROOT/target/release"
 ARCH_LABEL="$(uname -m)"
 if [[ -n "$TARGET" ]]; then

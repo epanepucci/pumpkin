@@ -33,8 +33,38 @@ A desktop application for viewing X-ray diffraction images from DECTRIS EIGER de
 ## Building
 
 ```bash
-cargo build --release
+cargo build --release --locked
 ```
+
+### Automated builds
+
+[Build Pumpkin](.github/workflows/build.yml) runs on pull requests, pushes
+to `main`, version tags such as `3.1.0`, and manual runs from GitHub Actions.
+Open **Actions → Build Pumpkin**, select a run and download the matching
+archive under **Artifacts**.
+
+| Platform | Architecture | Archive |
+|---|---|---|
+| Fedora 45, Ubuntu 24.04 LTS, Rocky Linux 8.10, 9 and 10 | x86_64 | `pumpkin-<distribution>-<version>-x86_64.tar.gz` |
+| macOS, Apple Silicon | arm64 | `Pumpkin-macos-arm64.zip` |
+| macOS, Intel | x86_64 | `Pumpkin-macos-x86_64.zip` |
+
+Each job runs the locked release tests and checks that the built executable
+can print its help. Linux builds run inside their target distribution and
+include the executable, manual, README and license. Rocky 9 and 10 track
+the current minor release within each major version. On macOS the workflow
+verifies the ad-hoc signature and ZIP archive.
+
+### GitHub releases
+
+Pushing a new bare version tag such as `3.2.0` to GitHub automatically
+publishes a [release](https://github.com/epanepucci/pumpkin/releases)
+after all seven builds pass. The release includes generated notes, the
+seven archives and a `SHA256SUMS` file. Branch pushes, pull requests and
+manual runs only produce CI artifacts.
+
+The archives do not bundle the HDF5 bitshuffle plugin. See the requirements
+above for displaying compressed detector data.
 
 ### macOS app bundle
 

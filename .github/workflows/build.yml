@@ -1,0 +1,114 @@
+name: Build Pumpkin
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux / ${{ matrix.platform }} / x86_64
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Fedora 45
+            image: registry.fedoraproject.org/fedora:45
+          - platform: Ubuntu 24.04 LTS
+            image: ubuntu:24.04
+          - platform: Rocky 8.10
+            image: quay.io/rockylinux/rockylinux:8.10
+          - platform: Rocky 9
+            image: quay.io/rockylinux/rockylinux:9
+          - platform: Rocky 10
+            image: quay.io/rockylinux/rockylinux:10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test and package in the target distribution
+        run: |
+          mkdir -p builds
+          docker run --rm --workdir /src \
+            --volume "$PWD:/src:ro" --volume "$PWD/builds:/out" \
+            "${{ matrix.image }}" bash scripts/ci-linux.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: builds/pumpkin-*.tar.gz
+          archive: false
+          if-no-files-found: error
+
+  macos:
+    name: macOS / ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-26
+          - arch: x86_64
+            runner: macos-26-intel
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test and build the app bundle
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          rustup toolchain install stable --profile minimal
+          export RUSTUP_TOOLCHAIN=stable
+          cmake --version
+          cargo test --release --locked
+          scripts/build-macos.sh
+          codesign --verify --deep --strict builds/Pumpkin.app
+          builds/Pumpkin.app/Contents/MacOS/Pumpkin --help
+          unzip -t "builds/Pumpkin-macos-${{ matrix.arch }}.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: builds/Pumpkin-macos-${{ matrix.arch }}.zip
+          archive: false
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created
+    needs: [linux, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: assets
+          merge-multiple: true
+          skip-decompress: true
+      - name: Verify archives and publish
+        working-directory: assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s failglob
+          packages=(
+            pumpkin-fedora-45-x86_64.tar.gz
+            pumpkin-ubuntu-24.04-x86_64.tar.gz
+            pumpkin-rocky-8.10-x86_64.tar.gz
+            pumpkin-rocky-9.*-x86_64.tar.gz
+            pumpkin-rocky-10.*-x86_64.tar.gz
+            Pumpkin-macos-arm64.zip
+            Pumpkin-macos-x86_64.zip
+          )
+          test "${#packages[@]}" -eq 7
+          sha256sum "${packages[@]}" > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes --title "Pumpkin $GITHUB_REF_NAME" \
+            "${packages[@]}" SHA256SUMS
