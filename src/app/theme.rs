@@ -33,3 +33,46 @@ pub(super) fn apply(ctx: &Context) {
         v.hyperlink_color = ACCENT;
     });
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Sidebar {
+    Browser,
+    Inspector,
+}
+
+impl Sidebar {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Browser => "Browser",
+            Self::Inspector => "Inspector",
+        }
+    }
+
+    pub(super) fn paint_icon(self, ui: &egui::Ui, rect: egui::Rect, color: Color32) {
+        let x = if self == Self::Browser { rect.left() + 13.0 } else { rect.right() - 13.0 };
+        let icon = egui::Rect::from_center_size(egui::pos2(x, rect.center().y), egui::vec2(16.0, 12.0));
+        ui.painter().rect_stroke(icon, 2.0, (1.0, color), egui::StrokeKind::Inside);
+        let pane = icon.shrink(2.0);
+        let strip = if self == Self::Browser { pane.with_max_x(x - 2.0) } else { pane.with_min_x(x + 2.0) };
+        ui.painter().rect_filled(strip, 0.0, color);
+    }
+
+    pub(super) fn heading(self, ui: &mut egui::Ui) {
+        let color = ui.visuals().selection.stroke.color;
+        let fill = ui.visuals().selection.bg_fill.gamma_multiply(0.45);
+        egui::Frame::new().fill(fill).corner_radius(4).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.set_height(26.0);
+            let layout = match self {
+                Self::Browser => egui::Layout::left_to_right(egui::Align::Center),
+                Self::Inspector => egui::Layout::right_to_left(egui::Align::Center),
+            };
+            ui.with_layout(layout, |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let (_, rect) = ui.allocate_space(egui::vec2(26.0, 26.0));
+                self.paint_icon(ui, rect, color);
+                ui.heading(egui::RichText::new(self.name()).strong().color(color));
+            });
+        });
+    }
+}

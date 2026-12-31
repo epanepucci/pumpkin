@@ -47,6 +47,10 @@ fn general(ui: &mut egui::Ui) {
             "Use Open in the File menu or the Browser to choose an HDF5 master, a linked data file or a numbered CBF image.",
         ),
         (
+            "Arrange the view",
+            "Toggle the Browser on the left and Inspector on the right of the menu bar. Click the zoom percentage at bottom right to fit the image or view it at 1:1.",
+        ),
+        (
             "Browse a series",
             "Drag the timeline to scrub through frames. Use Go to for a frame number or, when rotation data is available, an angle.",
         ),
@@ -60,11 +64,15 @@ fn general(ui: &mut egui::Ui) {
         ),
         (
             "Measure",
-            "Choose Ruler or Line Profile from Right-drag in the toolbar, then drag between two points with the right button.",
+            "Choose Ruler or Line Profile from Right-drag under Interaction in the Inspector, then drag between two points with the right button.",
+        ),
+        (
+            "Profile settings",
+            "Open Profiles in the Inspector or Image menu. Use each arrow to expand settings and each checkbox to enable the tool.",
         ),
         (
             "Watch a live detector",
-            "Connect to the detector to monitor incoming frames. Use the timeline for playback of a saved series.",
+            "Use Detector > Connection to monitor incoming frames. Pause holds a frame. Go live returns to the latest image.",
         ),
     ] {
         ui.strong(heading);
@@ -101,7 +109,7 @@ const MOUSE: &[Binding] = &[
     ("Left-drag", "Pan the image"),
     (
         "Right-drag",
-        "Adjust Foreground by default. Choose Ruler, Line Profile or Off in the toolbar to change this action.",
+        "Adjust Foreground by default. Choose Ruler, Line Profile or Off under Interaction in the Inspector to change this action.",
     ),
     ("Hold F + left-drag", "Adjust Foreground in any right-drag mode"),
     ("Hover over timeline", "Preview a position without loading a frame"),

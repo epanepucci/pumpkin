@@ -1,4 +1,4 @@
-use super::PumpkinApp;
+use super::{PumpkinApp, theme::Sidebar};
 use egui::{Button, Context, Ui};
 
 #[derive(Clone, Copy)]
@@ -134,109 +134,135 @@ impl PumpkinApp {
     }
 
     pub(super) fn menus(&mut self, ui: &mut Ui) {
-        let image = self.frame.is_some();
+        let width = ui.available_width();
+        let compact = width < 1080.0;
+        let crowded = width < 860.0 && (self.connected || self.simulated() || self.frame_error.is_some());
         egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("File", |ui| {
-                if item(ui, "Open…", "Ctrl+O", true) {
-                    self.open_file_dialog();
-                }
-                if item(ui, "Save PNG", "Ctrl+S", image) {
-                    self.save_png();
-                }
-                if item(ui, "Copy image", "Ctrl+C", image) {
-                    self.copy_image(ui.ctx());
-                }
-                if item(ui, "Export settings…", "", true) {
-                    self.dialog = Some(Dialog::Export);
-                }
+            if self.data_browser.is_some() {
+                panel_toggle(ui, &mut self.show_browser, Sidebar::Browser, compact);
+            }
+            if crowded {
+                let menu = if self.mask_editor.unsaved() { "Menu •" } else { "Menu" };
+                ui.menu_button(menu, |ui| self.commands(ui));
+            } else {
+                self.commands(ui);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                panel_toggle(ui, &mut self.show_inspector, Sidebar::Inspector, compact);
                 ui.separator();
-                if item(ui, "Quit", "Ctrl+Q", true) {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                }
+                self.monitor_status(ui);
             });
-            ui.menu_button("View", |ui| {
-                if self.data_browser.is_some() {
-                    ui.checkbox(&mut self.show_browser, "Data browser")
-                        .on_hover_text("Browse datasets, recent scans and bookmarks");
+        });
+    }
+
+    pub(super) fn zoom_menu(&mut self, ui: &mut Ui) {
+        let image = self.frame.is_some();
+        if item(ui, "Fit image", "Ctrl+0", image) {
+            self.fit_image();
+        }
+        if item(ui, "Actual size", "Ctrl+1", image) {
+            self.view.zoom_to_one(self.last_viewport_rect);
+        }
+    }
+
+    fn commands(&mut self, ui: &mut Ui) {
+        let image = self.frame.is_some();
+        ui.menu_button("File", |ui| {
+            if item(ui, "Open…", "Ctrl+O", true) {
+                self.open_file_dialog();
+            }
+            if item(ui, "Save PNG", "Ctrl+S", image) {
+                self.save_png();
+            }
+            if item(ui, "Copy image", "Ctrl+C", image) {
+                self.copy_image(ui.ctx());
+            }
+            if item(ui, "Export settings…", "", true) {
+                self.dialog = Some(Dialog::Export);
+            }
+            ui.separator();
+            if item(ui, "Quit", "Ctrl+Q", true) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        });
+        ui.menu_button("View", |ui| {
+            if self.data_browser.is_some() {
+                ui.checkbox(&mut self.show_browser, Sidebar::Browser.name())
+                    .on_hover_text("Browse datasets, recent scans and bookmarks");
+            }
+            ui.checkbox(&mut self.show_inspector, Sidebar::Inspector.name())
+                .on_hover_text("Show or hide contrast, overlays and metadata");
+            if self.dozor_data.is_some() {
+                let mut visible = !self.dozor_collapsed;
+                if ui
+                    .checkbox(&mut visible, "Dozor chart")
+                    .on_hover_text("Show the diffraction quality score for each frame")
+                    .changed()
+                {
+                    self.dozor_collapsed = !visible;
                 }
-                ui.checkbox(&mut self.show_inspector, "Inspector")
-                    .on_hover_text("Show or hide contrast, overlays and metadata");
-                if self.dozor_data.is_some() {
-                    let mut visible = !self.dozor_collapsed;
-                    if ui
-                        .checkbox(&mut visible, "Dozor chart")
-                        .on_hover_text("Show the diffraction quality score for each frame")
-                        .changed()
-                    {
-                        self.dozor_collapsed = !visible;
+            }
+            ui.separator();
+            self.zoom_menu(ui);
+            if item(ui, "Hide controls", "Tab", true) {
+                self.show_panel = false;
+            }
+            if item(ui, "Fullscreen", "F11", true) {
+                let full = ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false));
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+            }
+        });
+        ui.menu_button("Image", |ui| {
+            if item(ui, "Go to frame or angle…", "Ctrl+G", self.file_series.is_some()) {
+                self.open_frame_dialog();
+            }
+            ui.separator();
+            if item(ui, "Adjust full image", "", image) {
+                self.adjust_contrast(false);
+            }
+            if item(ui, "Adjust visible area", "", image) {
+                self.adjust_contrast(true);
+            }
+            ui.checkbox(&mut self.contrast.auto, "Auto on each new frame")
+                .on_hover_text("Recalculate contrast whenever a new frame loads");
+            ui.menu_button("Overlays", |ui| self.overlay_settings(ui));
+            ui.menu_button("Profiles", |ui| self.profile_settings(ui));
+            ui.checkbox(&mut self.show_tooltip, "Pixel tooltip")
+                .on_hover_text("Show pixel coordinates and intensity under the pointer");
+        });
+        ui.menu_button("Detector", |ui| {
+            if item(ui, "Simulator…", "", true) {
+                self.sim.open = true;
+            }
+            if item(ui, "Connection…", "", true) {
+                self.dialog = Some(Dialog::Connection);
+            }
+            if self.connected {
+                if self.monitor_hold || self.on_demand_active || self.interaction_paused() {
+                    if item(ui, "Go live", "", true) {
+                        self.stop_movie_and_resume_monitoring();
                     }
+                } else if item(ui, "Pause", "", true) {
+                    self.monitor_hold = true;
                 }
-                ui.separator();
-                if item(ui, "Fit image", "Ctrl+0", image) {
-                    self.fit_image();
+                if item(ui, "Disconnect", "", true) {
+                    self.disconnect();
                 }
-                if item(ui, "Actual size", "Ctrl+1", image) {
-                    self.view.zoom_to_one(self.last_viewport_rect);
-                }
-                if item(ui, "Hide controls", "Tab", true) {
-                    self.show_panel = false;
-                }
-                if item(ui, "Fullscreen", "F11", true) {
-                    let full = ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false));
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
-                }
-            });
-            ui.menu_button("Image", |ui| {
-                if item(ui, "Go to frame or angle…", "Ctrl+G", self.file_series.is_some()) {
-                    self.open_frame_dialog();
-                }
-                ui.separator();
-                if item(ui, "Adjust full image", "", image) {
-                    self.adjust_contrast(false);
-                }
-                if item(ui, "Adjust visible area", "", image) {
-                    self.adjust_contrast(true);
-                }
-                ui.checkbox(&mut self.contrast.auto, "Auto on each new frame")
-                    .on_hover_text("Recalculate contrast whenever a new frame loads");
-                ui.menu_button("Overlays", |ui| self.overlay_settings(ui));
-                ui.menu_button("Profiles", |ui| self.profile_settings(ui));
-                ui.checkbox(&mut self.show_tooltip, "Pixel tooltip")
-                    .on_hover_text("Show pixel coordinates and intensity under the pointer");
-            });
-            ui.menu_button("Detector", |ui| {
-                if item(ui, "Simulator…", "", true) {
-                    self.sim.open = true;
-                }
-                if item(ui, "Connection…", "", true) {
-                    self.dialog = Some(Dialog::Connection);
-                }
-                if self.connected {
-                    if self.monitor_hold || self.on_demand_active || self.interaction_paused() {
-                        if item(ui, "Go live", "", true) {
-                            self.stop_movie_and_resume_monitoring();
-                        }
-                    } else if item(ui, "Pause", "", true) {
-                        self.monitor_hold = true;
-                    }
-                    if item(ui, "Disconnect", "", true) {
-                        self.disconnect();
-                    }
-                }
-            });
-            ui.menu_button("Tools", |ui| {
-                if self.can_edit_detector() && item(ui, "Pixel mask editor…", "", true) {
-                    self.enter_mask_editor();
-                }
-                if item(ui, "Preferences…", "", true) {
-                    self.dialog = Some(Dialog::Preferences);
-                }
-            });
-            ui.menu_button("Help", |ui| {
-                if item(ui, "Usage and controls", "? / F10", true) {
-                    self.help_tab = Some(super::help::Tab::General);
-                }
-            });
+            }
+        });
+        let tools = if self.mask_editor.unsaved() { "Tools •" } else { "Tools" };
+        ui.menu_button(tools, |ui| {
+            if self.can_edit_detector() && item(ui, "Pixel mask editor…", "", true) {
+                self.enter_mask_editor();
+            }
+            if item(ui, "Preferences…", "", true) {
+                self.dialog = Some(Dialog::Preferences);
+            }
+        });
+        ui.menu_button("Help", |ui| {
+            if item(ui, "Usage and controls", "? / F10", true) {
+                self.help_tab = Some(super::help::Tab::General);
+            }
         });
     }
 
@@ -268,4 +294,29 @@ fn item(ui: &mut Ui, text: &str, shortcut: &str, enabled: bool) -> bool {
         ui.close();
     }
     clicked
+}
+
+fn panel_toggle(ui: &mut Ui, visible: &mut bool, side: Sidebar, compact: bool) {
+    let name = side.name();
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let label = ui.painter().layout_no_wrap(name.into(), font, ui.visuals().text_color());
+    let width = if compact { 26.0 } else { 32.0 + label.size().x };
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, ui.spacing().interact_size.y), egui::Sense::click());
+    if response.clicked() {
+        *visible = !*visible;
+    }
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *visible, name));
+    let style = ui.style().interact_selectable(&response, *visible);
+    let color = style.fg_stroke.color;
+    ui.painter().rect_filled(rect, style.corner_radius, style.weak_bg_fill);
+    side.paint_icon(ui, rect, color);
+    if !compact {
+        let pos = egui::pos2(
+            rect.left() + if side == Sidebar::Browser { 26.0 } else { 6.0 },
+            rect.center().y - label.size().y / 2.0,
+        );
+        ui.painter().galley_with_override_text_color(pos, label, color);
+    }
+    response.on_hover_text(format!("{} {name}", if *visible { "Hide" } else { "Show" }));
 }

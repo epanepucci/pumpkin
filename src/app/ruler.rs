@@ -36,6 +36,10 @@ impl Ruler {
         self.measurements.dragging = None;
     }
 
+    pub fn count(&self) -> usize {
+        self.measurements.dimensions.len()
+    }
+
     pub fn controls(&mut self, ui: &mut Ui) {
         if ui
             .add_enabled(!self.measurements.dimensions.is_empty(), egui::Button::new("Clear"))

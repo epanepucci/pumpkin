@@ -39,22 +39,28 @@ pumpkin [--dcu-url <URL>] [--poll-period-ms <MS>] [--config <PATH>]
 | `--config <PATH>` | Use this config file instead of `~/.config/pumpkin/config.toml`. |
 
 With no options, Pumpkin starts with an empty viewport (or a splash image if
-one is configured). You can then open a file or connect to a detector from the toolbar.
+one is configured). You can then open a file or connect to a detector from the File or Detector menu.
 
 Everything described here can be preset in the config file; see the README.
 
 ## 2. The window
 
-The diffraction image occupies the center of the window. The toolbar gives
-quick access to files, zoom, overlays and detector status.
+The diffraction image occupies the center of the window. Use the buttons at
+opposite ends of the menu bar to show or hide the side panels. Each panel
+title repeats the icon and name of its button. On smaller
+windows the buttons show just the left and right panel icons. When space
+is tight during monitoring, open **Menu** to reach the usual menus.
 
 * **Browser** opens the archive on the left when configured.
-* **Inspector** opens contrast, overlays, profiles and metadata
+* **Inspector** opens interaction settings, contrast, overlays, profiles and metadata
   on the right. Both panels can be open at once. Drag their edges to resize.
 * The **timeline** below the image appears for multi-frame datasets and
   detector history.
-* **Tab** hides the toolbar, panels and timeline together. Press it again
+* **Tab** hides the menu bar, panels and timeline together. Press it again
   to restore the same panel selection.
+
+The **File** status beside Inspector means a saved dataset is open and live
+monitoring is off. The **File** menu on the left contains file commands.
 
 The menu bar groups commands by task.
 
@@ -91,6 +97,9 @@ energy, with PNG values stored in eV.
 | Left-button drag | Pan. |
 | **Ctrl+0** | Fit the whole image into the viewport. |
 | **Ctrl+1** | Zoom to 1:1 (one screen pixel per detector pixel). |
+
+Click the zoom percentage at the bottom right to choose **Fit image** or
+**Actual size**. Both commands are also in **View**.
 
 The zoom speed of the wheel can be changed in **Tools → Preferences → Viewport**.
 
@@ -254,7 +263,7 @@ Pumpkin polls the DCU and shows the newest frame as it arrives.
   less often, and after 10 minutes without any input it stops polling
   altogether to spare the detector (`pause_if_idle_after`). Any input resumes
   it.
-* **Disconnect** stops monitoring. Opening a file also disconnects.
+* **Detector → Disconnect** stops monitoring. Opening a file also disconnects.
 
 Each new detector series is added to the **Recent scans** list of the data
 browser.
@@ -296,7 +305,7 @@ pumpkin --dcu-url http://127.0.0.1:8081
 
 Omit `--file` for synthetic images. Without `--loop` the server retains the
 last buffer after one pass. See `pumpkin simulate --help` for all options.
-If automatic connection is disabled, click **Connect** in the viewer.
+If automatic connection is disabled, open **Detector → Connection…** in the viewer and click **Connect**.
 
 The server listens only on IPv4 localhost and implements the SIMPLON monitor
 and metadata requests Pumpkin uses. Local clients can read replayed images
@@ -394,7 +403,8 @@ Its size is set by `loupe_radius` in the config file (half-width in detector pix
 
 ### Right-drag controls
 
-Use **Right-drag** in the toolbar to choose **Foreground** (default),
+Use **Inspector → Interaction → Right-drag** to choose an action.
+The choices are **Foreground** (default),
 **Ruler**, **Line Profile** or **Off**. Only one action is active at a time.
 The Ruler and Line Profile checkboxes in the Inspector also select the tool.
 Unchecking the active tool returns to Foreground. **F + left-drag** adjusts
@@ -402,7 +412,7 @@ Foreground even when right-drag is off.
 
 ### Ruler
 
-Select **Right-drag → Ruler** in the toolbar. Hold the **right mouse button** at the first
+Select **Right-drag → Ruler** in **Inspector → Interaction**. Hold the **right mouse button** at the first
 point and drag to the second. The dimension line shows the distance in the
 detector plane. It uses the horizontal and vertical pixel sizes from the
 image metadata and displays millimetres (mm) or micrometres (µm). If either
@@ -413,22 +423,26 @@ measurement. Measurements stay anchored as you pan, zoom or browse frames
 of the same size in the series. Expand **Inspector → Overlays → Ruler** to
 see the measurements. With multiple measurements, each number matches the
 label on the image. Click **×** beside a measurement to remove just that one.
-The toolbar’s **Clear** button removes them all. Turning **Ruler**
+**Clear** in the right-drag menu or **Inspector → Interaction** removes them all. Turning **Ruler**
 off hides the measurements. Select it again to show them.
 Opening a different dataset clears the measurements.
 
 ### Integral Projection
 
-Open **Inspector → Profiles** or **Image → Profiles** for both measurement tools.
-Toggle **Integral Projection** with **Ctrl+I** or the toolbar button. The plots
+Open **Inspector → Profiles** or **Image → Profiles**. Integral Projection and
+Line Profile each start collapsed. Click the arrow to show or hide settings.
+The checkbox enables the tool independently of the arrow.
+
+Toggle **Integral Projection** with **Ctrl+I** or the checkbox in **Profiles**. The plots
 below and to the right of the image sum the visible columns and rows. You can
 switch to a logarithmic scale or show the mean instead of the sum.
 
 ### Line Profile
 
-Select **Right-drag → Line Profile** in the toolbar or check **Inspector →
+Select **Right-drag → Line Profile** in **Inspector → Interaction** or check **Inspector →
 Profiles → Line Profile**. Right-drag along a row of reflections. The window
 shows a live intensity trace while you drag. Release to analyse the row.
+Use **Inspector → Interaction → Profile settings…** to adjust the profile.
 The selection follows frames of the same size. Close the window or press
 **Esc** to clear it.
 
@@ -582,7 +596,7 @@ If the file isn't in that layout, no chart is shown.
 
 ### Pixel mask editor
 
-With a detector URL configured at startup, choose **Mask** or **Tools →
+With a detector URL configured at startup, choose **Tools →
 Pixel mask editor…**. Monitoring pauses and playback stops. Unlock using
 the configured Eiger Tools password. The editor banner identifies the detector
 and shows unsaved changes.
@@ -600,7 +614,7 @@ and shows unsaved changes.
 
 **Exit editor** locks the editor and restores the previous view. Unsaved
 edits stay in memory until you discard them or quit Pumpkin. Exiting does
-not upload them. The **Mask** button shows a dot while edits are pending.
+not upload them. The **Tools** menu shows a dot while edits are pending.
 
 ## 11. Saving a PNG
 
@@ -675,7 +689,7 @@ recreates them.
 |---|---|
 | Scroll | Zoom |
 | Left-drag | Pan |
-| Right-drag | Adjust Foreground by default, or choose Ruler, Line Profile or Off in the toolbar |
+| Right-drag | Adjust Foreground by default, or choose Ruler, Line Profile or Off in Inspector → Interaction |
 | Hold F + left-drag | Change contrast |
 | Hover | Inspect counts and available resolution in the status bar or optional tooltip |
 
@@ -710,5 +724,5 @@ Pumpkin hides scans whose files are unavailable. Check that the storage is
 mounted and the file is at its original path. File checks are cached for
 30 seconds. If no files are available, the whole section is hidden.
 
-**The Data browser section is missing.**
+**The Browser sidebar is missing.**
 The Browser toggle requires a `[browser]` or legacy `[data_browser]` section.

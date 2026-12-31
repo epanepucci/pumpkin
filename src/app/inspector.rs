@@ -6,6 +6,24 @@ use std::sync::Arc;
 
 impl PumpkinApp {
     pub(super) fn show_inspector_panel(&mut self, ui: &mut Ui) {
+        ui.heading("Interaction");
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Right-drag");
+            self.drag_selector(ui);
+        });
+        match self.right_drag {
+            RightDrag::Ruler => {
+                ui.horizontal(|ui| {
+                    ui.label(format!("Measurements: {}", self.ruler.count()));
+                    self.ruler.controls(ui);
+                });
+            }
+            RightDrag::LineProfile => {
+                ui.menu_button("Profile settings…", |ui| self.profile_controls(ui));
+            }
+            _ => {}
+        }
+        ui.separator();
         ui.heading("Contrast");
         self.histogram(ui);
         ui.horizontal_wrapped(|ui| {
@@ -89,32 +107,52 @@ impl PumpkinApp {
         self.metadata_section(ui);
     }
 
+    fn drag_selector(&mut self, ui: &mut Ui) {
+        ui.menu_button(format!("{} ⏷", self.right_drag.label()), |ui| {
+            for mode in [RightDrag::Foreground, RightDrag::Ruler, RightDrag::LineProfile, RightDrag::Off] {
+                if ui.selectable_value(&mut self.right_drag, mode, mode.label()).clicked() {
+                    ui.close();
+                }
+            }
+            if self.right_drag == RightDrag::Ruler {
+                ui.separator();
+                self.ruler.controls(ui);
+            }
+        })
+        .response
+        .on_hover_text("Choose the right-drag action over the image. Hold F and left-drag for Foreground in any mode.");
+    }
+
     pub(super) fn profile_settings(&mut self, ui: &mut Ui) {
         settings_group(ui, |ui| {
-            ui.checkbox(&mut self.overlays.show_projections, egui::RichText::new("Integral Projection").strong())
-                .on_hover_text("Plot row and column intensities for the visible area (Ctrl+I)");
-            indented_settings(ui, |ui| {
-                ui.checkbox(&mut self.overlays.projections_log, "Logarithmic scale")
-                    .on_hover_text("Make weak peaks easier to see alongside strong peaks");
-                ui.checkbox(&mut self.overlays.projections_mean, "Show mean instead of sum")
-                    .on_hover_text("Average the visible intensities in each row and column");
-            });
+            collapsible_settings(
+                ui,
+                "Integral Projection",
+                &mut self.overlays.show_projections,
+                "Plot row and column intensities for the visible area (Ctrl+I)",
+                |ui| {
+                    ui.checkbox(&mut self.overlays.projections_log, "Logarithmic scale")
+                        .on_hover_text("Make weak peaks easier to see alongside strong peaks");
+                    ui.checkbox(&mut self.overlays.projections_mean, "Show mean instead of sum")
+                        .on_hover_text("Average the visible intensities in each row and column");
+                },
+            );
             egui::Color32::from_rgb(255, 190, 60)
         });
         ui.add_space(6.);
         settings_group(ui, |ui| {
             let mut active = self.right_drag == RightDrag::LineProfile;
-            if ui
-                .checkbox(&mut active, egui::RichText::new("Line Profile").strong())
-                .on_hover_text("Assign right-drag to Line Profile. Uncheck to return to Foreground.")
-                .changed()
-            {
-                self.right_drag.toggle(RightDrag::LineProfile, active);
-            }
-            indented_settings(ui, |ui| {
-                ui.small("Enable Line Profile and right-drag to sample intensities.");
-                self.profile_controls(ui);
-            });
+            collapsible_settings(
+                ui,
+                "Line Profile",
+                &mut active,
+                "Assign right-drag to Line Profile. Uncheck to return to Foreground.",
+                |ui| {
+                    ui.small("Enable Line Profile and right-drag to sample intensities.");
+                    self.profile_controls(ui);
+                },
+            );
+            self.right_drag.toggle(RightDrag::LineProfile, active);
             egui::Color32::from_rgb(100, 210, 255)
         });
     }
@@ -438,9 +476,13 @@ fn settings_group(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> egui::Color32) 
     ui.painter().vline(rect.left() + 1.5, rect.y_range(), egui::Stroke::new(3.0, group.inner));
 }
 
-fn indented_settings(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
-    let indent = ui.spacing().icon_width + ui.spacing().icon_spacing;
-    egui::Frame::new().inner_margin(egui::Margin { left: indent as i8, ..Default::default() }).show(ui, contents);
+fn collapsible_settings(ui: &mut Ui, title: &str, enabled: &mut bool, hint: &str, body: impl FnOnce(&mut Ui)) {
+    let id = ui.make_persistent_id(("settings", title));
+    egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
+        .show_header(ui, |ui| {
+            ui.checkbox(enabled, egui::RichText::new(title).strong()).on_hover_text(hint);
+        })
+        .body(body);
 }
 
 pub(super) fn overlay_group(
@@ -453,31 +495,25 @@ pub(super) fn overlay_group(
     extra: impl FnOnce(&mut Ui),
 ) {
     settings_group(ui, |ui| {
-        let id = ui.make_persistent_id(("overlay_settings", title));
-        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
-            .show_header(ui, |ui| {
-                ui.checkbox(visible, egui::RichText::new(title).strong())
-                    .on_hover_text(format!("Show or hide {title}"));
-            })
-            .body(|ui| {
-                ui.spacing_mut().slider_width = (ui.available_width() - 120.0).clamp(54.0, 100.0);
-                egui::Grid::new(title).num_columns(2).min_col_width(62.0).show(ui, |ui| {
-                    ui.label("Color");
-                    ui.color_edit_button_srgba(color).on_hover_text(format!("Change the color of {title}"));
+        collapsible_settings(ui, title, visible, &format!("Show or hide {title}"), |ui| {
+            ui.spacing_mut().slider_width = (ui.available_width() - 120.0).clamp(54.0, 100.0);
+            egui::Grid::new(title).num_columns(2).min_col_width(62.0).show(ui, |ui| {
+                ui.label("Color");
+                ui.color_edit_button_srgba(color).on_hover_text(format!("Change the color of {title}"));
+                ui.end_row();
+                ui.label("Width");
+                ui.add(crate::numeric::slider(width, 0.5..=5.0, "", None, false))
+                    .on_hover_text(format!("Adjust line thickness for {title}"));
+                ui.end_row();
+                if let Some(scale) = font_scale {
+                    ui.label("Font scale");
+                    ui.add(crate::numeric::slider(scale, 0.5..=3.0, "", None, false))
+                        .on_hover_text("Resize the measurement labels");
                     ui.end_row();
-                    ui.label("Width");
-                    ui.add(crate::numeric::slider(width, 0.5..=5.0, "", None, false))
-                        .on_hover_text(format!("Adjust line thickness for {title}"));
-                    ui.end_row();
-                    if let Some(scale) = font_scale {
-                        ui.label("Font scale");
-                        ui.add(crate::numeric::slider(scale, 0.5..=3.0, "", None, false))
-                            .on_hover_text("Resize the measurement labels");
-                        ui.end_row();
-                    }
-                });
-                extra(ui);
+                }
             });
+            extra(ui);
+        });
         color.to_opaque()
     });
 }

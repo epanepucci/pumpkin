@@ -6,7 +6,7 @@ A desktop application for viewing X-ray diffraction images from DECTRIS EIGER de
 <img src="docs/pumpkin-databrowser-dozor.png" alt="Pumpkin databrowser and dozor plots" width="400">
 <img src="docs/pumpkin-databrowser-detail.png" alt="Pumpkin databrowser detail">
 
-*Screenshots show the earlier sidebar layout. The current toolbar toggles the left Browser and right Inspector independently.*
+*Screenshots show the earlier sidebar layout. The current menu bar toggles the left Browser and right Inspector independently.*
 
 ## Features
 

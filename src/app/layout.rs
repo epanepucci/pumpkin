@@ -1,4 +1,4 @@
-use super::{FileSeries, MonitorStatus, PumpkinApp, RightDrag, menus::Dialog, navigation, theme};
+use super::{FileSeries, MonitorStatus, PumpkinApp, navigation, theme};
 use egui::{Button, Color32, Panel, ScrollArea, Ui};
 use std::path::PathBuf;
 
@@ -8,34 +8,54 @@ impl PumpkinApp {
             return (None, None);
         }
         if self.mask_return_view.is_none() {
-            Panel::top("toolbar").show(root, |ui| {
-                self.menus(ui);
-                self.toolbar(ui);
-            });
+            Panel::top("menu_bar").show(root, |ui| self.menus(ui));
         }
         let status = Panel::bottom("status")
             .exact_size(24.0)
-            .show(root, |ui| ui.painter_at(ui.available_rect_before_wrap()))
+            .show(root, |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if self.frame.is_some() && self.mask_return_view.is_none() {
+                        ui.menu_button(format!("{:.1}%", self.view.zoom * 100.0), |ui| self.zoom_menu(ui))
+                            .response
+                            .on_hover_text("Fit image or show actual size");
+                    }
+                    ui.painter_at(ui.available_rect_before_wrap())
+                })
+                .inner
+            })
             .inner;
         if self.mask_return_view.is_some() {
             self.mask_workspace(root);
             return (None, Some(status));
         }
+        // Let the timeline span the window when the side panels would crowd its controls.
+        let narrow = root.available_width() < 800.0;
+        let wide_timeline = root.available_width() < 1000.0 && (self.show_browser || self.show_inspector);
+        if wide_timeline {
+            self.timelines(root);
+        }
         let mut picked = None;
         if self.show_browser
             && let Some(db) = self.data_browser.as_mut()
         {
-            Panel::left("browser").default_size(260.0).show(root, |ui| {
-                ui.heading("Data browser");
-                ui.separator();
+            Panel::left(("browser", narrow)).default_size(if narrow { 170.0 } else { 260.0 }).show(root, |ui| {
+                theme::Sidebar::Browser.heading(ui);
                 ScrollArea::vertical().show(ui, |ui| picked = db.show(ui));
             });
         }
         if self.show_inspector {
-            Panel::right("inspector").default_size(260.0).show(root, |ui| {
+            Panel::right(("inspector", narrow)).default_size(if narrow { 235.0 } else { 260.0 }).show(root, |ui| {
+                theme::Sidebar::Inspector.heading(ui);
                 ScrollArea::vertical().show(ui, |ui| self.show_inspector_panel(ui));
             });
         }
+        if !wide_timeline {
+            self.timelines(root);
+        }
+        (picked, Some(status))
+    }
+
+    fn timelines(&mut self, root: &mut Ui) {
         if self.file_series.as_ref().is_some_and(|s| s.len() > 1 || self.dozor_data.is_some()) {
             let axis = Panel::bottom("frames").show(root, |ui| self.file_timeline(ui)).inner;
             if !self.dozor_collapsed
@@ -63,7 +83,6 @@ impl PumpkinApp {
         } else if self.connected && !self.monitor_image_ids.is_empty() && self.file_series.is_none() {
             Panel::bottom("history").show(root, |ui| self.monitor_timeline(ui));
         }
-        (picked, Some(status))
     }
 
     pub(super) fn enter_mask_editor(&mut self) {
@@ -161,7 +180,9 @@ impl PumpkinApp {
             }
             info.push_str(&format!("{}×{}    ", frame.width, frame.height));
         }
-        info.push_str(&format!("{:.1}%", self.view.zoom * 100.0));
+        if self.mask_return_view.is_some() {
+            info.push_str(&format!("{:.1}%", self.view.zoom * 100.0));
+        }
         let right = painter.text(
             rect.right_center(),
             egui::Align2::RIGHT_CENTER,
@@ -192,78 +213,12 @@ impl PumpkinApp {
         );
     }
 
-    fn toolbar(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().interact_size.y = 25.0;
-            if self.data_browser.is_some() {
-                ui.toggle_value(&mut self.show_browser, "Browser")
-                    .on_hover_text("Browse datasets, recent scans and bookmarks");
-            }
-            ui.toggle_value(&mut self.show_inspector, "Inspector")
-                .on_hover_text("Show or hide contrast, overlays and metadata");
-            if self.can_edit_detector() {
-                let label = if self.mask_editor.unsaved() { "Mask •" } else { "Mask" };
-                if ui.button(label).on_hover_text("Open the detector pixel mask editor").clicked() {
-                    self.enter_mask_editor();
-                }
-            }
-            ui.separator();
-            if ui.button("Open…").on_hover_text("Open HDF5 or CBF (Ctrl+O)").clicked() {
-                self.open_file_dialog();
-            }
-            ui.add_enabled_ui(self.frame.is_some(), |ui| {
-                if ui.button("Save PNG").on_hover_text("Save a PNG in your home directory (Ctrl+S)").clicked() {
-                    self.save_png();
-                }
-                if ui.button("Copy").on_hover_text("Copy the rendered image to the clipboard (Ctrl+C)").clicked() {
-                    self.copy_image(ui.ctx());
-                }
-                ui.separator();
-                if ui.button("Fit").on_hover_text("Fit the whole image in the viewport (Ctrl+0)").clicked() {
-                    self.fit_image();
-                }
-                if ui.button("1:1").on_hover_text("Show one detector pixel per screen pixel (Ctrl+1)").clicked() {
-                    self.view.zoom_to_one(self.last_viewport_rect);
-                }
-                ui.separator();
-                ui.label("Right-drag");
-                egui::ComboBox::from_id_salt("right_drag")
-                    .selected_text(self.right_drag.label())
-                    .show_ui(ui, |ui| {
-                        for mode in [RightDrag::Foreground, RightDrag::Ruler, RightDrag::LineProfile, RightDrag::Off] {
-                            ui.selectable_value(&mut self.right_drag, mode, mode.label());
-                        }
-                    })
-                    .response
-                    .on_hover_text("Choose what dragging the right mouse button does over the image");
-                if self.right_drag == RightDrag::Ruler {
-                    self.ruler.controls(ui);
-                }
-                ui.separator();
-                ui.toggle_value(&mut self.overlays.show_resolution_rings, "Rings")
-                    .on_hover_text("Show resolution rings around the beam center");
-                ui.toggle_value(&mut self.overlays.show_beam_center, "Center")
-                    .on_hover_text("Mark the beam center with a crosshair");
-                ui.toggle_value(&mut self.overlays.show_projections, "Integral Projection")
-                    .on_hover_text("Plot row and column intensities for the visible area (Ctrl+I)");
-            })
-            .response
-            .on_disabled_hover_text("Load an image to use these controls");
-            if ui.available_rect_before_wrap().width() > 310.0 {
-                let space = ui.available_rect_before_wrap().width() - 300.0;
-                ui.add_space(space);
-            }
-            ui.separator();
-            self.monitor_status(ui);
-            if let Some(message) = &self.frame_error {
-                ui.colored_label(Color32::LIGHT_RED, "Frame unavailable").on_hover_text(message);
-            } else if self.awaiting.is_some() || self.history_request.is_some() {
-                ui.spinner();
-            }
-        });
-    }
-
-    fn monitor_status(&mut self, ui: &mut Ui) {
+    pub(super) fn monitor_status(&mut self, ui: &mut Ui) {
+        if let Some(message) = &self.frame_error {
+            ui.colored_label(Color32::LIGHT_RED, "Frame unavailable").on_hover_text(message);
+        } else if self.awaiting.is_some() || self.history_request.is_some() {
+            ui.add(egui::Spinner::new().size(14.0));
+        }
         if self.simulated() {
             let badge = egui::RichText::new("SIMULATED").strong().color(Color32::from_rgb(205, 160, 255));
             if self.sim.server.is_some() {
@@ -275,9 +230,10 @@ impl PumpkinApp {
             }
         }
         if !self.connected {
-            ui.label(if self.file_series.is_some() { "File" } else { "Disconnected" });
-            if ui.button("Connect…").on_hover_text("Enter the detector address to start monitoring").clicked() {
-                self.dialog = Some(Dialog::Connection);
+            if self.file_series.is_some() {
+                ui.weak("File").on_hover_text("Viewing a saved dataset. Live detector monitoring is off.");
+            } else {
+                ui.weak("Disconnected").on_hover_text("Use Detector > Connection to start monitoring");
             }
             return;
         }
@@ -302,9 +258,6 @@ impl PumpkinApp {
             }
         } else if ui.button("Pause").on_hover_text("Hold this image and stop polling the detector").clicked() {
             self.monitor_hold = true;
-        }
-        if ui.button("Disconnect").on_hover_text("Stop monitoring and disconnect from the detector").clicked() {
-            self.disconnect();
         }
     }
 
@@ -606,6 +559,7 @@ fn scrubber(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::RightDrag;
     use eframe::App;
     use egui::Context;
 
@@ -998,15 +952,11 @@ mod tests {
                 app.profile_settings(ui);
             })
         };
-        let output = run(vec![]);
-        let point = output
-            .shapes
-            .iter()
-            .find_map(|shape| match &shape.shape {
-                egui::Shape::Text(t) if t.galley.text() == "3" => Some(t.visual_bounding_rect().center()),
-                _ => None,
-            })
-            .unwrap();
+        ctx.global_style_mut(|style| style.animation_time = 0.);
+        let arrow = profile_arrow(&ctx, &run(vec![]), "Line Profile");
+        run(vec![egui::Event::PointerMoved(arrow), press(arrow, true)]);
+        run(vec![press(arrow, false)]);
+        let point = text_center(&run(vec![]), "3");
         run(vec![egui::Event::PointerMoved(point), press(point, true)]);
         run(vec![press(point, false)]);
         run(vec![egui::Event::Text("1".into())]);
@@ -1344,13 +1294,161 @@ mod tests {
         }
     }
 
+    fn text_center(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
+        output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect().center()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("Missing {label}"))
+    }
+
+    fn profile_arrow(ctx: &Context, output: &egui::FullOutput, label: &str) -> egui::Pos2 {
+        // The disclosure button occupies the indent after the group margin.
+        egui::pos2(11. + ctx.global_style().spacing.indent / 2., text_center(output, label).y)
+    }
+
+    #[test]
+    fn profile_arrows_expand_independently_of_tool_selection() {
+        let ctx = Context::default();
+        ctx.global_style_mut(|style| style.animation_time = 0.);
+        let mut app = test_app(&ctx);
+        app.right_drag = RightDrag::Ruler;
+        app.overlays.show_projections = false;
+        let run = |app: &mut PumpkinApp, events| {
+            crate::run_test_ui(&ctx, egui::RawInput { events, ..Default::default() }, |ui| app.profile_settings(ui))
+        };
+        let visible = |out: &egui::FullOutput, label: &str| {
+            out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label))
+        };
+        let mut output = run(&mut app, vec![]);
+        assert!(!visible(&output, "Logarithmic scale") && !visible(&output, "Width (px)"));
+        for (label, arrow, projection_open, line_open) in [
+            ("Integral Projection", true, true, false),
+            ("Line Profile", true, true, true),
+            ("Integral Projection", true, false, true),
+            ("Line Profile", true, false, false),
+            ("Line Profile", false, false, false),
+            ("Integral Projection", false, false, false),
+        ] {
+            let pos = if arrow { profile_arrow(&ctx, &output, label) } else { text_center(&output, label) };
+            run(&mut app, vec![egui::Event::PointerMoved(pos), press(pos, true)]);
+            run(&mut app, vec![press(pos, false)]);
+            output = run(&mut app, vec![]);
+            assert_eq!(visible(&output, "Logarithmic scale"), projection_open);
+            assert_eq!(visible(&output, "Width (px)"), line_open);
+            if arrow {
+                assert_eq!(app.right_drag, RightDrag::Ruler);
+                assert!(!app.overlays.show_projections);
+            }
+        }
+        assert_eq!(app.right_drag, RightDrag::LineProfile);
+        assert!(app.overlays.show_projections);
+    }
+
+    #[test]
+    fn compact_sidebar_titles_leave_room_for_contents() {
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        app.show_browser = true;
+        app.show_inspector = true;
+        let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640., 480.)));
+        let mut run = || {
+            crate::run_test_ui(&ctx, egui::RawInput { screen_rect, ..Default::default() }, |ui| {
+                app.show_layout(ui);
+            })
+        };
+        run();
+        let output = run();
+        let browser = text_center(&output, "Browser");
+        let inspector = text_center(&output, "Inspector");
+        assert!(browser.x < 100. && inspector.x > 540.);
+        assert!(browser.y < 60. && inspector.y < 60.);
+        assert!(text_center(&output, "Interaction").y < 100.);
+    }
+
+    #[test]
+    fn menu_edges_inspector_drag_selector_and_status_zoom() {
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        let image = crate::cbf_loader::decode_cbf(&crate::cbf_loader::tests::make_cbf(64, 64, &[1; 4096])).unwrap();
+        app.on_new_frame(std::sync::Arc::new(image));
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut run = |app: &mut PumpkinApp, events| {
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1366., 768.)));
+            crate::run_test_ui(&ctx, egui::RawInput { screen_rect, events, ..Default::default() }, |ui| {
+                app.ui(ui, &mut frame)
+            })
+        };
+        run(&mut app, vec![]);
+        let output = run(&mut app, vec![]);
+        assert!(text_center(&output, "Browser").x < 100.);
+        assert!(text_center(&output, "Inspector").x > 1266.);
+        let mut click = |app: &mut PumpkinApp, label: &str| {
+            let pos = text_center(&run(app, vec![]), label);
+            run(app, vec![egui::Event::PointerMoved(pos), press(pos, true)]);
+            run(app, vec![press(pos, false)]);
+            run(app, vec![]);
+        };
+        click(&mut app, "Browser");
+        assert!(app.show_browser && app.show_inspector);
+        click(&mut app, "Inspector");
+        assert!(app.show_browser && !app.show_inspector);
+        click(&mut app, "Browser");
+        assert!(!app.show_browser && !app.show_inspector);
+        let zoom = format!("{:.1}%", app.view.zoom * 100.);
+        click(&mut app, &zoom);
+        click(&mut app, "Actual size");
+        assert_eq!(app.view.zoom, 1.);
+        click(&mut app, "Inspector");
+        click(&mut app, "Foreground ⏷");
+        click(&mut app, "Ruler");
+        assert_eq!(app.right_drag, RightDrag::Ruler);
+        click(&mut app, "Ruler ⏷");
+        click(&mut app, "Line Profile");
+        assert_eq!(app.right_drag, RightDrag::LineProfile);
+        let output = run(&mut app, vec![]);
+        assert!(text_center(&output, "Line Profile ⏷").y > 32.);
+        assert!(text_center(&output, "Profile settings…").y > 32.);
+    }
+
+    #[test]
+    fn narrow_menu_keeps_monitor_visible_without_drag_selector() {
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        app.connected = true;
+        app.monitor_hold = true;
+        app.frame_error = Some("test".into());
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640., 480.));
+        for _ in 0..2 {
+            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let output = crate::run_test_ui(&ctx, input, |ui| {
+                egui::Panel::top("test").show(ui, |ui| app.menus(ui));
+            });
+            let mut last = 0.;
+            assert!(
+                !output
+                    .shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("Foreground")))
+            );
+            for label in ["Menu", "Go live", "Paused", "Frame unavailable"] {
+                let pos = text_center(&output, label);
+                assert!(screen.contains(pos) && pos.x > last && pos.y < 32., "{label} {pos:?}");
+                last = pos.x;
+            }
+        }
+    }
+
     #[test]
     fn panels_and_timeline_leave_room_for_the_image() {
         let ctx = Context::default();
         let mut app = test_app(&ctx);
         app.file_series = Some(FileSeries::Hdf5("test.h5".into(), 1800));
         let mut frame = eframe::Frame::_new_kittest();
-        for (width, height) in [(1366., 768.), (1920., 1080.), (2560., 1440.)] {
+        for (width, height) in [(640., 480.), (1366., 768.), (1920., 1080.), (2560., 1440.)] {
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
             for (browser, inspector) in [(true, true), (false, true), (true, false), (false, false)] {
                 app.show_browser = browser;
@@ -1362,7 +1460,10 @@ mod tests {
                 let rect = app.last_viewport_rect;
                 assert_eq!(rect.left() > 150., browser);
                 assert_eq!(width - rect.right() > 150., inspector);
-                assert!(rect.width() > width - 600. && rect.height() > height - 155., "{rect:?}");
+                assert!(
+                    rect.top() < 35. && rect.width() > (width - 600.).max(200.) && rect.height() > height - 155.,
+                    "{rect:?}"
+                );
                 assert!(height - rect.bottom() > 40.);
             }
         }
