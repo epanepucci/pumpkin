@@ -69,3 +69,5 @@ cargo build --locked
 - In this checkout, `main` tracks GitHub `upstream/main` at `epanepucci/pumpkin`. `origin` points to GitLab. Verify remotes and tracking before pushing.
 - When updating an issue, describe the user-visible behaviour, limitations, verification and related commits. Close it when requested. Avoid automatic closing keywords if the issue should remain open.
 - For requested releases, update the package version in `Cargo.toml` and `Cargo.lock`, verify the build and tests, and use a separate version commit. Existing tags use bare semantic versions such as `3.1.0`. Push the intended branch and release tag together when publishing.
+- when the prompt begins with "new feature", create a github issue first, ask questions if necessary and update the issue with the understanding
+- all commits for an issue should reference the issue
