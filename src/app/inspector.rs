@@ -299,7 +299,9 @@ impl PumpkinApp {
                 .show(ui, |ui| {
                     for (label, value) in rows {
                         ui.weak(label);
-                        let response = ui.add(egui::Label::new(egui::RichText::new(&value).monospace()).truncate());
+                        let display =
+                            if label == "Collected" { crate::text::collection_date(&value) } else { value.clone() };
+                        let response = ui.add(egui::Label::new(egui::RichText::new(display).monospace()).truncate());
                         if label == "Energy" && meta.reported_energy_ev().is_none() {
                             response.on_hover_text("Calculated from the incident wavelength");
                         } else {
@@ -533,7 +535,11 @@ mod tests {
         frame.metadata.wavelength = Some(1.);
         frame.metadata.name_pattern = Some("sample 1.cbf".into());
         frame.metadata.series_id = None;
+        let stamp = "2025-01-01T10:23:45.678Z";
+        frame.metadata.data_collection_date = Some(stamp.into());
         let json: serde_json::Value = serde_json::from_str(&metadata_json(&frame)).unwrap();
+        assert_eq!(json["acquisition"]["collected"], stamp);
+        assert!(metadata_text(&frame).contains(&format!("Collected\t{stamp}")));
         assert_eq!(json["acquisition"]["name"], "sample 1.cbf");
         assert!(json["acquisition"]["series_id"].is_null());
         assert_eq!(json["detector"]["width_px"], 2);

@@ -1604,7 +1604,7 @@ impl PumpkinApp {
             return;
         };
         let full_label = match frame.metadata.data_collection_date.as_deref() {
-            Some(date) => format!("Last dataset on {}: {}", date, name_pattern),
+            Some(date) => format!("Last dataset · {} · {}", crate::text::collection_date(date), name_pattern),
             None => name_pattern.to_string(),
         };
         let max_text_width = (viewport.width() - 44.0).max(0.0);

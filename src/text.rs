@@ -12,6 +12,32 @@ pub fn display_name(value: &str) -> Option<&str> {
     )
 }
 
+pub fn collection_date(raw: &str) -> String {
+    collection_date_at(raw, chrono::Local::now())
+}
+
+fn collection_date_at<T: chrono::TimeZone>(raw: &str, now: chrono::DateTime<T>) -> String {
+    use chrono::{DateTime, NaiveDateTime};
+
+    let value = raw.trim();
+    let collected = if let Ok(stamp) = DateTime::parse_from_rfc3339(value) {
+        stamp.with_timezone(&now.timezone()).naive_local()
+    } else if let Some(stamp) = ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M"]
+        .iter()
+        .find_map(|fmt| NaiveDateTime::parse_from_str(value, fmt).ok())
+    {
+        stamp
+    } else {
+        return raw.to_owned();
+    };
+    let format = match now.date_naive().signed_duration_since(collected.date()).num_days() {
+        0 => "Today at %H:%M",
+        1 => "yesterday at %H:%M",
+        _ => "%Y-%m-%d %H:%M",
+    };
+    collected.format(format).to_string()
+}
+
 pub fn elide_middle(value: &str, max_chars: usize) -> String {
     let len = value.chars().count();
     if len <= max_chars {
@@ -29,6 +55,23 @@ pub fn elide_middle(value: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn collection_dates_use_local_calendar_days() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-01-01T14:00:00-03:00").unwrap();
+        for (raw, expected) in [
+            ("2026-01-01T13:23:59.456", "Today at 13:23"),
+            ("2025-12-31 22:45:09", "yesterday at 22:45"),
+            ("2026-01-01T01:45:00Z", "yesterday at 22:45"),
+            ("2025-12-31T00:01:00-03:00", "yesterday at 00:01"),
+            ("2024-02-29T06:07:08", "2024-02-29 06:07"),
+            ("2026-01-02 12:34", "2026-01-02 12:34"),
+            ("2025-02-29T10:00:00", "2025-02-29T10:00:00"),
+            ("unknown", "unknown"),
+        ] {
+            assert_eq!(collection_date_at(raw, now), expected, "{raw}");
+        }
+    }
 
     #[test]
     fn display_name_takes_last_path_component() {

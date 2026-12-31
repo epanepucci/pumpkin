@@ -98,7 +98,12 @@ are preserved. Playback and live monitoring can continue during the tour.
 
 Open **Inspector → Metadata** to see Acquisition, Beam, Geometry and Detector.
 Only available fields are shown. Hover over a shortened value to read it in
-full. The two copy icons beside **Metadata** work even when collapsed.
+full. The image overlay and **Collected** field show local collection times
+as **Today at 13:23**, **yesterday at 22:45** or **2025-12-30 08:15**.
+Timestamps without a time zone are treated as local. Hover over **Collected**
+to see the original timestamp. Both copy formats preserve it.
+
+The two copy icons beside **Metadata** work even when collapsed.
 The overlapping sheets copy all sections as plain text. The sheets marked
 `{}` copy formatted JSON with numeric values, units in field names and
 `null` for unavailable fields. A check mark confirms the copy.
