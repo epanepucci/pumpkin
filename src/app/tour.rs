@@ -96,12 +96,12 @@ impl Step {
             Zoom => (
                 "Zoom around a point",
                 "Scroll wheel",
-                "Watch the image enlarge around the pointer. The detector pixel under it stays fixed. Ctrl+0 fits the whole frame.",
+                "Scroll or swipe vertically with two fingers to zoom around the pointer. Pinch also works on supported devices. Ctrl+0 fits the frame.",
             ),
             Pan => (
                 "Move across the image",
                 "Left-drag",
-                "Hold the left button and drag. The same point on the image follows the pointer while the zoom stays fixed.",
+                "Left-drag or double-tap and hold the second tap while dragging. Hold F, R or L before dragging for Foreground, Ruler or Line Profile.",
             ),
             Loupe => (
                 "Inspect individual pixels",

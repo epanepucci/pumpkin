@@ -46,12 +46,24 @@ impl PumpkinApp {
     fn general_settings(&mut self, ui: &mut Ui) {
         heading(ui, "Viewport");
         ui.horizontal(|ui| {
-            ui.label("Zoom speed");
-            ui.add(numeric::slider(&mut self.zoom_speed, 0.001..=0.1, "", Some(0.001), false))
+            ui.label("Wheel zoom speed");
+            ui.add(numeric::slider(&mut self.zoom_input.wheel_speed, 0.001..=0.1, "", Some(0.001), false))
                 .on_hover_text("Higher values zoom faster with the mouse wheel");
         });
         ui.checkbox(&mut self.show_tooltip, "Show pixel tooltip")
             .on_hover_text("Show pixel coordinates and intensity under the pointer");
+        ui.separator();
+        heading(ui, "Touchpad");
+        ui.horizontal(|ui| {
+            ui.label("Zoom sensitivity");
+            ui.add(numeric::slider(&mut self.zoom_input.swipe_speed, 0.001..=0.1, "", Some(0.001), false))
+                .on_hover_text("Set the zoom speed of two-finger vertical swipes");
+        });
+        ui.checkbox(&mut self.zoom_input.invert_swipe, "Invert zoom direction")
+            .on_hover_text("Reverse two-finger swipe zoom without changing wheel or pinch zoom");
+        ui.checkbox(&mut self.zoom_input.pinch, "Pinch to zoom")
+            .on_hover_text("Use native pinch gestures when the system reports them");
+        ui.small("Double-tap, hold and drag to pan. Hold F for Foreground, R for Ruler or L for Line Profile.");
         if let Some(db) = self.data_browser.as_mut() {
             ui.separator();
             heading(ui, "Browser");

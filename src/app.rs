@@ -164,7 +164,7 @@ pub struct PumpkinApp {
 
     auto_region: bool,
     lock_zoom: bool,
-    zoom_speed: f32,
+    zoom_input: viewport::ZoomInput,
     mask_return_view: Option<ViewState>,
     show_browser: bool,
     show_inspector: bool,
@@ -208,6 +208,8 @@ pub struct PumpkinApp {
     dozor_collapsed: bool,
 
     right_drag: RightDrag,
+    primary_shortcut: Option<RightDrag>,
+    shortcut_result: Option<RightDrag>,
     ruler: ruler::Ruler,
 
     // Line profile (right-button drag)
@@ -344,7 +346,7 @@ impl PumpkinApp {
             goto_frame_needs_focus: false,
             auto_region: false,
             lock_zoom: true,
-            zoom_speed: 0.006,
+            zoom_input: Default::default(),
             mask_return_view: None,
             show_browser: false,
             show_inspector: true,
@@ -378,6 +380,8 @@ impl PumpkinApp {
             dozor_data: None,
             dozor_collapsed: false,
             right_drag: RightDrag::default(),
+            primary_shortcut: None,
+            shortcut_result: None,
             ruler: Default::default(),
             line_profile_start: None,
             line_profile_end: None,
@@ -501,6 +505,7 @@ impl PumpkinApp {
     fn set_series(&mut self, source: Option<FileSeries>, index: usize) {
         self.cleaner = None;
         self.ruler.clear();
+        self.shortcut_result = None;
         if let Some(db) = &mut self.data_browser {
             db.selected = None;
         }
@@ -737,6 +742,7 @@ impl PumpkinApp {
     fn display_frame(&mut self, frame: Arc<Frame>) {
         if self.frame.as_ref().is_some_and(|old| (old.width, old.height) != (frame.width, frame.height)) {
             self.ruler.clear();
+            self.shortcut_result = None;
             self.clear_profile();
         }
         // Record the raw file saturation before any user override.
@@ -1078,6 +1084,48 @@ impl PumpkinApp {
         self.mask_return_view.is_some() && self.eiger_tools_enabled && self.tools_lock.is_unlocked()
     }
 
+    fn visible_tool(&self) -> RightDrag {
+        self.shortcut_result.unwrap_or(self.right_drag)
+    }
+
+    // A touchpad tap-and-hold drag arrives as an ordinary primary press.
+    // Remember the key at press time, including while egui waits for movement.
+    fn drag_shortcut(&mut self, response: &egui::Response) -> Option<RightDrag> {
+        let ctx = &response.ctx;
+        if ctx.input(|i| i.pointer.primary_pressed()) {
+            self.primary_shortcut = None;
+            if response.is_pointer_button_down_on()
+                && self.tour.is_none()
+                && !self.text_edit_focused
+                && !Self::editing_text(ctx)
+            {
+                self.primary_shortcut = ctx.input(|i| {
+                    if !i.modifiers.is_none() {
+                        None
+                    } else if i.key_down(Key::F) {
+                        Some(RightDrag::Foreground)
+                    } else if self.mask_return_view.is_some() {
+                        None
+                    } else if i.key_down(Key::R) {
+                        Some(RightDrag::Ruler)
+                    } else if i.key_down(Key::L) {
+                        Some(RightDrag::LineProfile)
+                    } else {
+                        None
+                    }
+                });
+            }
+        }
+        if response.drag_started_by(egui::PointerButton::Secondary) {
+            self.shortcut_result = None;
+        } else if response.drag_started_by(egui::PointerButton::Primary)
+            && matches!(self.primary_shortcut, Some(RightDrag::Ruler | RightDrag::LineProfile))
+        {
+            self.shortcut_result = self.primary_shortcut.filter(|&tool| tool != self.right_drag);
+        }
+        if ctx.input(|i| i.pointer.primary_down()) { self.primary_shortcut } else { self.primary_shortcut.take() }
+    }
+
     fn show_viewport(&mut self, ctx: &Context, ui: &mut Ui, status: Option<&egui::Painter>) {
         let available = ui.available_rect_before_wrap();
 
@@ -1179,10 +1227,16 @@ impl PumpkinApp {
 
         // F + left drag adjusts foreground independently of the selected right-drag tool.
         // Dragging right brightens the image (lower vmax), left darkens it.
-        let right_drag = if self.mask_return_view.is_some() { RightDrag::Off } else { self.right_drag };
-        let contrast_drag = (ctx.input(|i| i.key_down(egui::Key::F))
+        let shortcut = self.drag_shortcut(&response);
+        let tool = if self.mask_return_view.is_some() { RightDrag::Off } else { self.visible_tool() };
+        let button = if matches!(shortcut, Some(RightDrag::Ruler | RightDrag::LineProfile)) {
+            egui::PointerButton::Primary
+        } else {
+            egui::PointerButton::Secondary
+        };
+        let contrast_drag = (shortcut == Some(RightDrag::Foreground)
             && response.dragged_by(egui::PointerButton::Primary))
-            || (right_drag == RightDrag::Foreground && response.dragged_by(egui::PointerButton::Secondary));
+            || (tool == RightDrag::Foreground && response.dragged_by(egui::PointerButton::Secondary));
         if contrast_drag {
             const CONTRAST_DRAG_SPEED: f32 = 0.005; // log-units of vmax per pixel
             let dx = response.drag_delta().x;
@@ -1202,7 +1256,7 @@ impl PumpkinApp {
         }
 
         let brush_active = mask_open && self.mask_editor.brush_active();
-        if brush_active && !contrast_drag {
+        if brush_active && shortcut.is_none() && !contrast_drag {
             self.mask_editor.handle_input(&response, &self.view, available.min);
             if self.connected && self.mask_editor.is_stroking() {
                 self.last_interaction_time = Some(std::time::Instant::now());
@@ -1217,7 +1271,14 @@ impl PumpkinApp {
         }
 
         // Handle pan + zoom input.
-        let view_changed = self.tour.is_none() && viewport::handle_input(&mut self.view, &response, Some(frame), self.zoom_speed, !contrast_drag && !brush_active);
+        let view_changed = self.tour.is_none()
+            && viewport::handle_input(
+                &mut self.view,
+                &response,
+                frame,
+                &mut self.zoom_input,
+                shortcut.is_none() && !contrast_drag && !brush_active,
+            );
         let peak_focused = !mask_open && self.tour.is_none() && self.focus_peak(available);
         if view_changed || peak_focused {
             if self.connected {
@@ -1232,11 +1293,10 @@ impl PumpkinApp {
             }
         }
 
-        let measuring = right_drag == RightDrag::Ruler;
+        let measuring = tool == RightDrag::Ruler;
         if measuring {
-            self.ruler.interact(&response, &self.view, frame);
-        } else if right_drag == RightDrag::LineProfile {
-            let button = egui::PointerButton::Secondary;
+            self.ruler.interact(&response, &self.view, frame, button);
+        } else if tool == RightDrag::LineProfile {
             if response.drag_started_by(button) && let Some(pos) = ctx.input(|i| i.pointer.press_origin()) {
                 let start = self.view.screen_to_image(pos, available.min);
                 self.line_profile_start = Some(start);
@@ -1542,7 +1602,7 @@ impl PumpkinApp {
             return;
         }
 
-        if right_drag != RightDrag::LineProfile {
+        if tool != RightDrag::LineProfile {
             return;
         }
 
@@ -1674,7 +1734,7 @@ impl eframe::App for PumpkinApp {
             )))
             && !self.dialog_open(ctx) && !self.sim.picker_open() && ctx.memory(|m| m.top_modal_layer().is_none())
             && !self.text_edit_focused && self.cleaner.is_none()
-            && (editing || self.right_drag != RightDrag::LineProfile || self.line_profile_data.is_empty());
+            && (editing || self.visible_tool() != RightDrag::LineProfile || self.line_profile_data.is_empty());
         if editing || self.cleaner.is_some() && ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.cleaner = None;
         } else if ctx.input(|i| i.events.iter().any(|event| matches!(event,
@@ -1990,7 +2050,7 @@ impl eframe::App for PumpkinApp {
             ctx.request_repaint();
         }
 
-        if !editing && self.right_drag == RightDrag::LineProfile {
+        if !editing && self.visible_tool() == RightDrag::LineProfile {
             if self.profile_analysis.is_none() && !self.profile_dragging {
                 self.refresh_profile();
             }
@@ -2006,7 +2066,7 @@ impl eframe::App for PumpkinApp {
                 self.cleaner = None;
             }
         });
-        if !editing && self.tour.is_none() && self.right_drag == RightDrag::LineProfile {
+        if !editing && self.tour.is_none() && self.visible_tool() == RightDrag::LineProfile {
             self.show_line_profile_window(ctx);
         }
         if self.tour.as_mut().is_some_and(|t| t.show(ctx)) {

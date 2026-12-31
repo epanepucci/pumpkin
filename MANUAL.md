@@ -128,7 +128,26 @@ energy, with PNG values stored in eV.
 Click the zoom percentage at the bottom right to choose **Fit image** or
 **Actual size**. Both commands are also in **View**.
 
-The zoom speed of the wheel can be changed in **Tools → Preferences → General → Viewport**.
+In **Tools → Preferences → General**, adjust **Wheel zoom speed** under
+**Viewport**. The **Touchpad** section has separate swipe sensitivity and
+direction controls, plus **Pinch to zoom** (on by default).
+
+### Touchpad gestures
+
+Double-tap and hold the second tap, then drag to pan. This uses the system's
+tap-and-drag setting. Swipe vertically with two fingers to zoom around the
+pointer. Pinch works when the system sends a pinch gesture to Pumpkin.
+Scrolling over panels and dialogs leaves the image zoom unchanged.
+
+Hold **F**, **R** or **L** before starting a drag to adjust Foreground, measure
+a distance or draw a Line Profile. Once the drag starts, you can release
+the key. The measurement stays visible after you lift your finger. The next
+right-drag uses the action you chose in **Tools → Right-drag**.
+
+If the system does not identify the device, Pumpkin uses touchpad settings
+for pixel or fractional-line scroll events. Whole-line events use the wheel
+setting. On laptops that report both devices the same way, the same speed
+control applies to both.
 
 When you zoom in far enough (about 15 screen pixels per detector pixel), the
 raw value of each pixel is printed on top of it.
@@ -435,7 +454,8 @@ The choices are **Foreground** (default),
 **Ruler**, **Line Profile** or **Off**. Only one action is active at a time.
 The Ruler and Line Profile checkboxes in the Inspector also select the tool.
 Unchecking the active tool returns to Foreground. **F + left-drag** adjusts
-Foreground even when right-drag is off.
+Foreground even when right-drag is off. **R + left-drag** and **L + left-drag**
+use the ruler and line profile without changing the right-drag assignment.
 
 ### Ruler
 
@@ -740,10 +760,13 @@ recreates them.
 
 | Action | Effect |
 |---|---|
-| Scroll | Zoom |
-| Left-drag | Pan |
+| Scroll or two-finger vertical swipe | Zoom around the pointer |
+| Pinch | Zoom on supported systems |
+| Left-drag or double-tap and hold, then drag | Pan |
 | Right-drag | Adjust Foreground by default, or choose Ruler, Line Profile or Off in Tools → Right-drag |
 | Hold F + left-drag | Change contrast |
+| Hold R + left-drag | Measure a distance or adjust a ruler endpoint |
+| Hold L + left-drag | Draw a line profile |
 | Hover | Inspect counts and available resolution in the status bar or optional tooltip |
 
 ## 15. Troubleshooting

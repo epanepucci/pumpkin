@@ -720,6 +720,125 @@ mod tests {
     }
 
     #[test]
+    fn primary_drag_shortcuts_lock_until_release_and_leave_right_drag_alone() {
+        use egui::{Event, Key};
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        let bytes = crate::cbf_loader::tests::make_cbf(256, 256, &[5; 256 * 256]);
+        app.on_new_frame(std::sync::Arc::new(crate::cbf_loader::decode_cbf(&bytes).unwrap()));
+        let run = |app: &mut PumpkinApp, events| {
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640., 480.)));
+            crate::run_test_ui(&ctx, egui::RawInput { screen_rect, events, ..Default::default() }, |ui| {
+                app.show_viewport(&ctx, ui, None);
+            })
+        };
+        let key = |key, pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        run(&mut app, vec![]);
+        let start = app.last_viewport_rect.center();
+        let mid = start + egui::vec2(20., 0.);
+        let end = start + egui::vec2(60., 0.);
+        let drag = |app: &mut PumpkinApp, shortcut: Option<Key>| {
+            let mut events = vec![Event::PointerMoved(start)];
+            if let Some(k) = shortcut {
+                events.push(key(k, true));
+            }
+            // A tap followed by a held primary press is how tap-drag reaches egui.
+            run(app, events);
+            run(app, vec![press(start, true)]);
+            run(app, vec![press(start, false)]);
+            run(app, vec![press(start, true)]);
+            run(app, vec![Event::PointerMoved(mid)]);
+            if let Some(k) = shortcut {
+                run(app, vec![key(k, false)]);
+            }
+            let out = run(app, vec![Event::PointerMoved(end)]);
+            run(app, vec![press(end, false)]);
+            out
+        };
+        let initial = app.view.offset;
+        app.right_drag = RightDrag::Off;
+        app.contrast.vmin = 0.;
+        app.contrast.vmax = 100.;
+        drag(&mut app, Some(Key::F));
+        assert!(app.contrast.vmax < 80.);
+        let ruler = drag(&mut app, Some(Key::R));
+        assert!(ruler.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "4.500 mm")));
+        drag(&mut app, Some(Key::L));
+        assert!(app.profile_analysis.is_some() && !app.profile_dragging);
+        assert_eq!(app.line_profile_start.unwrap().distance(app.line_profile_end.unwrap()), 60.);
+        assert_eq!(app.view.offset, initial);
+        assert_eq!(app.right_drag, RightDrag::Off);
+        drag(&mut app, None);
+        assert_eq!(app.view.offset, initial - egui::vec2(60., 0.));
+    }
+
+    #[test]
+    fn touchpad_zoom_uses_the_hovered_image_and_separate_wheel_settings() {
+        use egui::{Event, MouseWheelSource as Source, MouseWheelUnit as Unit, vec2};
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        let bytes = crate::cbf_loader::tests::make_cbf(256, 256, &[5; 256 * 256]);
+        app.on_new_frame(std::sync::Arc::new(crate::cbf_loader::decode_cbf(&bytes).unwrap()));
+        app.show_inspector = true;
+        let mut window = eframe::Frame::_new_kittest();
+        let mut run = |app: &mut PumpkinApp, events| {
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1000., 700.)));
+            crate::run_test_ui(&ctx, egui::RawInput { screen_rect, events, ..Default::default() }, |ui| {
+                app.ui(ui, &mut window)
+            })
+        };
+        let swipe = |source, unit, y| Event::MouseWheel {
+            unit,
+            delta: vec2(0., y),
+            source,
+            phase: egui::TouchPhase::Move,
+            modifiers: Default::default(),
+        };
+        run(&mut app, vec![]);
+        let output = run(&mut app, vec![]);
+        let viewport = app.last_viewport_rect;
+        let pointer = viewport.center() + vec2(30., 10.);
+        let focal = app.view.screen_to_image(pointer, viewport.min);
+        let over_inspector = text_center(&output, "Contrast");
+        run(
+            &mut app,
+            vec![Event::PointerMoved(over_inspector), swipe(Source::Unknown, Unit::Line, 2.), Event::Zoom(1.2)],
+        );
+        assert_eq!(app.view.zoom, 1.);
+        run(&mut app, vec![Event::PointerMoved(pointer)]);
+        assert_eq!(app.view.zoom, 1.);
+        app.dialog = Some(crate::app::menus::Dialog::Preferences);
+        run(&mut app, vec![]);
+        let tab = text_center(&run(&mut app, vec![]), "General");
+        run(&mut app, vec![Event::PointerMoved(tab), Event::Zoom(2.), swipe(Source::Unknown, Unit::Point, 6.)]);
+        assert_eq!(app.view.zoom, 1.);
+        app.dialog = None;
+        run(&mut app, vec![Event::PointerMoved(pointer)]);
+        run(&mut app, vec![Event::Zoom(1.5)]);
+        assert_eq!(app.view.zoom, 1.5);
+        assert!(app.view.image_to_screen(focal, viewport.min).distance(pointer) < 0.01);
+        app.zoom_input.pinch = false;
+        run(&mut app, vec![Event::Zoom(1.5)]);
+        assert_eq!(app.view.zoom, 1.5);
+        app.zoom_input.swipe_speed = 0.02;
+        app.zoom_input.invert_swipe = true;
+        run(&mut app, vec![swipe(Source::Unknown, Unit::Point, 5.)]);
+        assert!(app.view.zoom < 1.5);
+        let after_swipe = app.view.zoom;
+        run(&mut app, vec![swipe(Source::Wheel, Unit::Point, 5.)]);
+        assert!(app.view.zoom > after_swipe);
+        let after_wheel = app.view.zoom;
+        run(&mut app, vec![swipe(Source::Unknown, Unit::Line, 0.5)]);
+        assert!(app.view.zoom < after_wheel);
+    }
+
+    #[test]
     fn right_drag_only_runs_the_selected_tool() {
         let ctx = Context::default();
         let mut app = test_app(&ctx);

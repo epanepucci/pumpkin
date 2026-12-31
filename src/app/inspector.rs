@@ -92,10 +92,11 @@ impl PumpkinApp {
     }
 
     pub(super) fn statistics_and_tools(&mut self, ui: &mut Ui) {
+        let previous = self.right_drag;
         settings_group(ui, |ui| {
             let mut active = self.right_drag == RightDrag::LineProfile;
             ui.checkbox(&mut active, egui::RichText::new("Line Profile").strong())
-                .on_hover_text("Right-drag to sample intensities. Uncheck to return to Foreground. Adjust settings in Tools > Preferences > Analysis.");
+                .on_hover_text("Right-drag or use L + left-drag to sample intensities. Uncheck to return to Foreground. Adjust settings in Tools > Preferences > Analysis.");
             self.right_drag.toggle(RightDrag::LineProfile, active);
             egui::Color32::from_rgb(100, 210, 255)
         });
@@ -116,6 +117,9 @@ impl PumpkinApp {
         });
         ui.add_space(6.);
         settings_group(ui, |ui| self.peak_finder.controls(ui, self.frame.as_ref()));
+        if self.right_drag != previous {
+            self.shortcut_result = None;
+        }
     }
 
     pub(super) fn adjust_contrast(&mut self, visible: bool) {

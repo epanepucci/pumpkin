@@ -39,7 +39,7 @@ impl Ruler {
     pub fn controls(&mut self, ui: &mut Ui, active: &mut bool, metadata: Option<&FrameMetadata>) {
         ui.horizontal(|ui| {
             ui.checkbox(active, egui::RichText::new("Ruler").strong())
-                .on_hover_text("Right-drag to measure distances. Uncheck to return to Foreground. Change appearance in Tools > Preferences > Overlays.");
+                .on_hover_text("Right-drag or use R + left-drag to measure distances. Uncheck to return to Foreground. Change appearance in Tools > Preferences > Overlays.");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .add_enabled(!self.measurements.dimensions.is_empty(), egui::Button::new("Clear"))
@@ -70,7 +70,7 @@ impl Ruler {
         best
     }
 
-    pub fn interact(&mut self, response: &Response, view: &ViewState, frame: &Frame) {
+    pub fn interact(&mut self, response: &Response, view: &ViewState, frame: &Frame, button: PointerButton) {
         let origin = response.rect.min;
         let bounds = Rect::from_min_size(Pos2::ZERO, vec2(frame.width as f32, frame.height as f32));
         if let Some(pos) = response.hover_pos() {
@@ -81,7 +81,6 @@ impl Ruler {
                 CursorIcon::Crosshair
             });
         }
-        let button = PointerButton::Secondary;
         if response.drag_started_by(button)
             && let Some(start) = response.ctx.input(|i| i.pointer.press_origin())
         {
@@ -326,7 +325,7 @@ mod tests {
                 crate::run_test_ui(&ctx, RawInput { events, ..Default::default() }, |root| {
                     let rect = Rect::from_min_size(origin, vec2(450., 330.));
                     let response = root.allocate_rect(rect, Sense::click_and_drag());
-                    ruler.interact(&response, view, &frame);
+                    ruler.interact(&response, view, &frame, PointerButton::Secondary);
                     ruler.paint(&root.painter_at(rect), view, &frame);
                 });
             }

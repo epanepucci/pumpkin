@@ -191,12 +191,15 @@ impl PumpkinApp {
             ui.menu_button("Right-drag", |ui| {
                 for mode in [RightDrag::Foreground, RightDrag::Ruler, RightDrag::LineProfile, RightDrag::Off] {
                     if ui.selectable_value(&mut self.right_drag, mode, mode.label()).clicked() {
+                        self.shortcut_result = None;
                         ui.close();
                     }
                 }
             })
             .response
-            .on_hover_text("Choose the right-drag action. Hold F and left-drag for Foreground in any mode.");
+            .on_hover_text(
+                "Choose the right-drag action. Hold F, R or L and left-drag for Foreground, Ruler or Line Profile.",
+            );
             if item(ui, "Preferences…", "", true) {
                 self.dialog = Some(Dialog::Preferences);
             }

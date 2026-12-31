@@ -38,6 +38,9 @@ fn profile_corner(bounds: Rect, size: egui::Vec2, line: [Pos2; 2], margin: f32) 
 
 impl PumpkinApp {
     pub(super) fn clear_profile(&mut self) {
+        if self.shortcut_result == Some(super::RightDrag::LineProfile) {
+            self.shortcut_result = None;
+        }
         self.profile_ui = Default::default();
         self.profile_analysis = None;
         self.profile_dragging = false;

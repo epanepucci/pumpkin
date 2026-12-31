@@ -68,7 +68,7 @@ fn general(ui: &mut egui::Ui) {
         ),
         (
             "Measure",
-            "Check Ruler or Line Profile under Statistics and Tools, then right-drag between two points. Release to open the profile window. Adjust sampling in Tools > Preferences > Analysis.",
+            "Right-drag with Ruler or Line Profile selected, or hold R or L and left-drag. On a touchpad, double-tap and drag without lifting after the second tap. Adjust sampling in Tools > Preferences > Analysis.",
         ),
         (
             "Overlays",
@@ -108,6 +108,7 @@ const KEYS: &[Binding] = &[
     ("Ctrl+0", "Fit image to view"),
     ("Ctrl+1", "Zoom to 1:1"),
     ("Hold Z", "Show the loupe over the image"),
+    ("F / R / L + drag", "Adjust Foreground, use the Ruler or draw a Line Profile with a left-button or touchpad drag"),
     ("Ctrl+R", "Toggle resolution rings"),
     ("Ctrl+I", "Toggle Integral Projection"),
     ("Ctrl+S", "Save the current frame as a PNG in the background"),
@@ -122,12 +123,19 @@ const KEYS: &[Binding] = &[
 const MOUSE: &[Binding] = &[
     ("Hover over image", "Read pixel coordinates, counts and available resolution"),
     ("Scroll wheel", "Zoom around the pointer"),
-    ("Left-drag", "Pan the image"),
+    (
+        "Two-finger swipe",
+        "Swipe vertically to zoom. Adjust sensitivity and direction under Preferences > General > Touchpad.",
+    ),
+    ("Pinch", "Zoom around the pointer if supported by the system"),
+    ("Left-drag", "Pan the image. On a touchpad, double-tap and hold the second tap while dragging."),
     (
         "Right-drag",
         "Adjust Foreground by default. Choose Ruler, Line Profile or Off under Tools > Right-drag to change this action.",
     ),
-    ("Hold F + left-drag", "Adjust Foreground in any right-drag mode"),
+    ("F + left-drag", "Adjust Foreground in any right-drag mode"),
+    ("R + left-drag", "Measure a distance or move a ruler endpoint"),
+    ("L + left-drag", "Draw a Line Profile"),
     ("Hover over timeline", "Preview a position without loading a frame"),
     ("Drag timeline", "Scrub through the file series"),
 ];

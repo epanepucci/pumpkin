@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use egui::{Painter, Pos2, Rect, Response, Vec2};
 
 use crate::frame::Frame;
@@ -92,34 +90,80 @@ impl ViewState {
     }
 }
 
-/// Handle pan and zoom input within the viewport rect. Returns true if view changed.
-/// `zoom_speed` scales scroll input before exponentiation (default 0.02).
-pub fn handle_input(view: &mut ViewState, response: &Response, frame: Option<&Arc<Frame>>, zoom_speed: f32, pan: bool) -> bool {
-    let mut changed = false;
+pub struct ZoomInput {
+    pub wheel_speed: f32,
+    pub swipe_speed: f32,
+    pub invert_swipe: bool,
+    pub pinch: bool,
+    // egui can smooth a single wheel event across several frames.
+    scroll_speed: Option<f32>,
+}
 
-    // Pan with left-button drag.
+impl Default for ZoomInput {
+    fn default() -> Self {
+        Self { wheel_speed: 0.006, swipe_speed: 0.006, invert_swipe: false, pinch: true, scroll_speed: None }
+    }
+}
+
+impl ZoomInput {
+    fn factor(&mut self, input: &egui::InputState) -> f32 {
+        use egui::{Event, MouseWheelSource, MouseWheelUnit};
+        let mut pinch = 1.;
+        for event in &input.events {
+            match event {
+                Event::MouseWheel { source, unit, delta, .. } => {
+                    // Linux often omits the device type. Wayland typically supplies
+                    // pixels for finger motion and X11 can supply fractional lines.
+                    let swipe = match source {
+                        MouseWheelSource::Trackpad | MouseWheelSource::Momentum => true,
+                        MouseWheelSource::Wheel => false,
+                        MouseWheelSource::Unknown => {
+                            *unit == MouseWheelUnit::Point || (*unit == MouseWheelUnit::Line && delta.y.fract() != 0.)
+                        }
+                    };
+                    self.scroll_speed = Some(if !swipe {
+                        self.wheel_speed
+                    } else if self.invert_swipe {
+                        -self.swipe_speed
+                    } else {
+                        self.swipe_speed
+                    });
+                }
+                Event::Zoom(scale) if self.pinch && scale.is_finite() && *scale > 0. => pinch *= scale,
+                _ => {}
+            }
+        }
+        if pinch != 1. {
+            self.scroll_speed = None;
+            pinch
+        } else {
+            (input.smooth_scroll_delta.y * self.scroll_speed.unwrap_or_default()).exp()
+        }
+    }
+}
+
+/// Handle pan and zoom input within the viewport rect. Returns true if view changed.
+pub fn handle_input(view: &mut ViewState, response: &Response, frame: &Frame, zoom: &mut ZoomInput, pan: bool) -> bool {
+    let mut changed = false;
     if pan && response.dragged_by(egui::PointerButton::Primary) {
-        let delta = response.drag_delta();
-        view.offset.x -= delta.x / view.zoom;
-        view.offset.y -= delta.y / view.zoom;
+        view.offset -= response.drag_delta() / view.zoom;
         changed = true;
     }
 
-    // Zoom with scroll wheel, centred on pointer.
-    let scroll = response.ctx.input(|i| i.smooth_scroll_delta.y);
-    if scroll != 0.0 {
-        let focal = response.hover_pos().unwrap_or(response.rect.center());
-        let factor = (scroll * zoom_speed).exp();
-        view.zoom_around(focal, response.rect.min, factor);
-        changed = true;
+    if let Some(focal) = response.hover_pos().filter(|p| response.rect.contains(*p)) {
+        let factor = response.ctx.input(|i| zoom.factor(i));
+        if factor != 1. {
+            view.zoom_around(focal, response.rect.min, factor);
+            changed = true;
+        }
+    } else {
+        // Never apply the tail of a sidebar or dialog scroll to the image.
+        zoom.scroll_speed = None;
     }
 
     if changed {
-        if let Some(f) = frame {
-            view.clamp_offset(f.width as f32, f.height as f32, response.rect);
-        }
+        view.clamp_offset(frame.width as f32, frame.height as f32, response.rect);
     }
-
     changed
 }
 
