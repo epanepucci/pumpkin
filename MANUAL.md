@@ -63,7 +63,9 @@ The menu bar groups commands by task.
 * **Image** provides frame selection, contrast, overlays, profiles and the pixel tooltip.
 * **Detector** connects to the DCU and controls live monitoring.
 * **Tools** contains the optional pixel mask editor and Preferences.
-* **Help** lists shortcuts, the application version and uptime. Press **?** to open it.
+* **Help → Usage and controls** (**?** or **F10**) opens **General usage** with a quick
+  guide to viewing images. Select **Keybindings** for keyboard shortcuts or
+  **Mouse bindings** for pointer gestures. All three tabs show the version and uptime.
 
 Press **F11** for fullscreen (and again to leave it).
 
@@ -650,6 +652,7 @@ recreates them.
 | **Ctrl+O** | Open an HDF5 master, data file or CBF file |
 | **Ctrl+G** | Go to a frame number or angle |
 | **Ctrl+S** | Save the current view as PNG |
+| **Ctrl+C** | Copy the rendered image to the clipboard |
 | **Ctrl+0** | Fit image to the viewport |
 | **Ctrl+1** | Zoom to 1:1 |
 | **Ctrl+I** | Toggle Integral Projection |
@@ -661,7 +664,7 @@ recreates them.
 | **Tab** | Hide / show controls outside the mask editor |
 | **Ctrl+Z / Ctrl+Shift+Z** | Undo / redo a mask stroke |
 | **F11** | Fullscreen |
-| **?** | Help window |
+| **?** or **F10** | Toggle Help |
 | **Esc** | Close the open dialog or window |
 | **Hold Z** | Loupe |
 | **Hold F + left-drag** | Adjust contrast (Foreground) |
@@ -674,7 +677,7 @@ recreates them.
 | Left-drag | Pan |
 | Right-drag | Adjust Foreground by default, or choose Ruler, Line Profile or Off in the toolbar |
 | Hold F + left-drag | Change contrast |
-| Hover | Pixel value and resolution balloon |
+| Hover | Inspect counts and available resolution in the status bar or optional tooltip |
 
 ## 15. Troubleshooting
 

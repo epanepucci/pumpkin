@@ -795,6 +795,62 @@ mod tests {
     }
 
     #[test]
+    fn both_help_shortcuts_toggle_the_dialog() {
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        let mut frame = eframe::Frame::_new_kittest();
+        for key in [egui::Key::F10, egui::Key::Questionmark] {
+            for open in [true, false] {
+                for pressed in [true, false] {
+                    let events = vec![egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: Default::default(),
+                    }];
+                    let _ = crate::run_test_ui(&ctx, egui::RawInput { events, ..Default::default() }, |ui| {
+                        app.ui(ui, &mut frame);
+                    });
+                }
+                assert_eq!(app.help_tab.is_some(), open, "{key:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn help_tabs_switch_content() {
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        app.help_tab = Some(crate::app::help::Tab::General);
+        let mut run = |events| {
+            crate::run_test_ui(&ctx, egui::RawInput { events, ..Default::default() }, |ui| {
+                app.show_help_window(ui.ctx());
+            })
+        };
+        let find = |output: &egui::FullOutput, label: &str| {
+            output.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect().center()),
+                _ => None,
+            })
+        };
+        run(vec![]);
+        let mut output = run(vec![]);
+        for (tab, before, after) in [
+            ("Keybindings", "Open a dataset", "Ctrl+O"),
+            ("Mouse bindings", "Ctrl+O", "Scroll wheel"),
+            ("General usage", "Scroll wheel", "Open a dataset"),
+        ] {
+            let pos = find(&output, tab).unwrap();
+            run(vec![egui::Event::PointerMoved(pos), press(pos, true)]);
+            run(vec![press(pos, false)]);
+            output = run(vec![]);
+            assert!(find(&output, before).is_none(), "{before}");
+            assert!(find(&output, after).is_some(), "{after}");
+        }
+    }
+
+    #[test]
     fn tab_repeatedly_hides_and_restores_controls() {
         let ctx = Context::default();
         let mut app = test_app(&ctx);

@@ -233,8 +233,8 @@ impl PumpkinApp {
                 }
             });
             ui.menu_button("Help", |ui| {
-                if item(ui, "Shortcuts and version", "?", true) {
-                    self.show_help = true;
+                if item(ui, "Usage and controls", "? / F10", true) {
+                    self.help_tab = Some(super::help::Tab::General);
                 }
             });
         });
@@ -254,7 +254,7 @@ impl PumpkinApp {
     }
 
     pub(super) fn open_frame_dialog(&mut self) {
-        self.show_help = false;
+        self.help_tab = None;
         self.show_goto_frame = true;
         self.goto_angle = false;
         self.goto_frame_needs_focus = true;

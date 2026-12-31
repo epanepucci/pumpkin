@@ -15,6 +15,7 @@ use crate::monitor::{MonitorBatch, MonitorConfig, MonitorStatus, start_monitor_t
 use crate::monitor_prefetch::MonitorPrefetcher;
 use crate::viewport::{self, OverlaySettings, ViewState};
 
+mod help;
 mod histogram;
 mod housekeeping;
 mod inspector;
@@ -163,7 +164,7 @@ pub struct PumpkinApp {
     show_browser: bool,
     show_inspector: bool,
     monitor_hold: bool,
-    show_help: bool,
+    help_tab: Option<help::Tab>,
     show_panel: bool,
     dialog: Option<menus::Dialog>,
     show_tooltip: bool,
@@ -338,7 +339,7 @@ impl PumpkinApp {
             show_browser: false,
             show_inspector: true,
             monitor_hold: false,
-            show_help: false,
+            help_tab: None,
             show_panel: true,
             dialog: None,
             show_tooltip: true,
@@ -680,53 +681,6 @@ impl PumpkinApp {
         self.file_dialog.pick_file();
     }
 
-    pub fn show_help_window(&mut self, ctx: &Context) {
-        if !self.show_help {
-            return;
-        }
-
-        let mut open = self.show_help;
-        egui::Window::new("Help")
-            .collapsible(false)
-            .resizable(false)
-            .open(&mut open)
-            .show(ctx, |ui| {
-                ui.heading("Keyboard Shortcuts");
-                egui::Grid::new("help_grid").num_columns(2).spacing([20.0, 8.0]).show(ui, |ui| {
-                    ui.label("Ctrl-0"); ui.label("Fit image to view"); ui.end_row();
-                    ui.label("Ctrl-1"); ui.label("Zoom to 1:1"); ui.end_row();
-                    ui.label("Page Up / Down"); ui.label("Jump back / forward by the timeline Jump value"); ui.end_row();
-                    ui.label("Left / Right"); ui.label("Previous / Next frame"); ui.end_row();
-                    ui.label("Ctrl+O"); ui.label("Open HDF5 or CBF image"); ui.end_row();
-                    ui.label("Ctrl+G"); ui.label("Go to frame or angle"); ui.end_row();
-                    ui.label("Ctrl+S"); ui.label("Save current image as PNG"); ui.end_row();
-                    ui.label("Ctrl+C"); ui.label("Copy current image to clipboard"); ui.end_row();
-                    ui.label("Ctrl+Q"); ui.label("Quit"); ui.end_row();
-                    ui.label("Tab"); ui.label("Hide / show controls"); ui.end_row();
-                    ui.label("Ctrl+P"); ui.label("Play / stop movie (HDF5 / CBF)"); ui.end_row();
-                    ui.label("Ctrl+R"); ui.label("Toggle resolution rings"); ui.end_row();
-                    ui.label("Right-drag"); ui.label("Foreground by default. Choose Ruler, Line Profile or Off in the toolbar."); ui.end_row();
-                    ui.label("Ctrl+I"); ui.label("Toggle Integral Projection"); ui.end_row();
-                    if self.eiger_tools_enabled {
-                        ui.label("Ctrl+Z"); ui.label("Undo mask brush stroke"); ui.end_row();
-                        ui.label("Ctrl+Shift+Z"); ui.label("Redo mask brush stroke"); ui.end_row();
-                    }
-                    ui.label("F11"); ui.label("Toggle fullscreen"); ui.end_row();
-                    ui.label("?"); ui.label("Show this help"); ui.end_row();
-                    ui.label("Hold F + left-drag"); ui.label("Adjust contrast (Foreground)"); ui.end_row();
-                });
-
-                ui.add_space(10.0);
-                ui.separator();
-                ui.label(format!("Pumpkin v{}   •   Uptime {}", env!("APP_VERSION"), Self::format_uptime(self.start_time.elapsed())));
-            });
-
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            open = false;
-        }
-        self.show_help = open;
-    }
-
     fn set_commands_file_enabled(&mut self, enabled: bool) {
         if enabled {
             self.commands_file_enabled = true;
@@ -1044,7 +998,7 @@ impl PumpkinApp {
 
     fn handle_page_keys(&mut self, ctx: &Context) {
         if self.mask_return_view.is_some() || self.show_goto_frame || self.dialog.is_some()
-            || self.show_help || matches!(self.file_dialog.state(), egui_file_dialog::DialogState::Open)
+            || self.help_tab.is_some() || matches!(self.file_dialog.state(), egui_file_dialog::DialogState::Open)
             || egui::Popup::is_any_open(ctx)
             || ctx.memory(|m| m.focused()).is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some())
         {
@@ -1710,8 +1664,8 @@ impl eframe::App for PumpkinApp {
             self.toggle_movie();
         }
 
-        if ctx.input_mut(|i| i.consume_shortcut(&help_shortcut)) {
-            self.show_help = !self.show_help;
+        if ctx.input_mut(|i| i.consume_shortcut(&help_shortcut) || i.consume_key(Modifiers::NONE, Key::F10)) {
+            self.help_tab = self.help_tab.is_none().then_some(help::Tab::General);
         }
 
         if !editing && !ctx.egui_wants_keyboard_input() && ctx.input_mut(|i| i.consume_shortcut(&panel_shortcut)) {
@@ -1730,9 +1684,7 @@ impl eframe::App for PumpkinApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!is_fullscreen));
         }
 
-        if self.show_help {
-            self.show_help_window(ctx);
-        }
+        self.show_help_window(ctx);
 
         self.mask_editor.poll();
         if self.tools_open() {
