@@ -99,7 +99,7 @@ const KEYS: &[Binding] = &[
     ("Tab", "Hide / show controls outside the mask editor"),
     ("F11", "Toggle fullscreen"),
     ("? / F10", "Toggle Help"),
-    ("Esc", "Close Help"),
+    ("Esc", "Dismiss a dialog or leave fullscreen"),
     ("Ctrl+Q", "Quit"),
 ];
 

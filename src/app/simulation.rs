@@ -247,6 +247,10 @@ fn faults(ui: &mut Ui, f: &mut Faults) {
     });
 }
 impl Panel {
+    pub(super) fn picker_open(&self) -> bool {
+        matches!(self.picker.state(), egui_file_dialog::DialogState::Open)
+    }
+
     fn settings(&mut self, ui: &mut Ui) {
         let o = &mut self.options;
         ui.strong("Source");

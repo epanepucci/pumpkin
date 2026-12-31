@@ -73,7 +73,9 @@ The menu bar groups commands by task.
   guide to viewing images. Select **Keybindings** for keyboard shortcuts or
   **Mouse bindings** for pointer gestures. All three tabs show the version and uptime.
 
-Press **F11** for fullscreen (and again to leave it).
+Press **F11** to toggle fullscreen. **Esc** also leaves fullscreen. If a dialog,
+menu or text edit is active, **Esc** dismisses or cancels it first. Press **Esc**
+again to leave fullscreen.
 
 ### Dataset metadata
 
@@ -679,7 +681,7 @@ recreates them.
 | **Ctrl+Z / Ctrl+Shift+Z** | Undo / redo a mask stroke |
 | **F11** | Fullscreen |
 | **?** or **F10** | Toggle Help |
-| **Esc** | Close the open dialog or window |
+| **Esc** | Dismiss a dialog or leave fullscreen |
 | **Hold Z** | Loupe |
 | **Hold F + left-drag** | Adjust contrast (Foreground) |
 

@@ -749,6 +749,73 @@ mod tests {
     }
 
     #[test]
+    fn escape_cancels_timeline_edit_without_leaving_fullscreen() {
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        app.file_series = Some(FileSeries::Hdf5("test.h5".into(), 180));
+        let mut window = eframe::Frame::_new_kittest();
+        let mut run = |events| {
+            let mut input = egui::RawInput { events, ..Default::default() };
+            input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().fullscreen = Some(true);
+            crate::run_test_ui(&ctx, input, |ui| app.ui(ui, &mut window))
+        };
+        run(vec![]);
+        let pos = text_center(&run(vec![]), "1");
+        run(vec![egui::Event::PointerMoved(pos), press(pos, true)]);
+        run(vec![press(pos, false)]);
+        run(vec![egui::Event::Text("4".into())]);
+        assert!(PumpkinApp::editing_text(&ctx));
+        let output = run(vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        }]);
+        assert!(
+            !output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .iter()
+                .any(|cmd| matches!(cmd, egui::ViewportCommand::Fullscreen(_)))
+        );
+        assert_eq!(app.hdf5_grouping, 1);
+    }
+
+    #[test]
+    fn escape_dismisses_help_before_leaving_fullscreen() {
+        use egui::{ViewportCommand, ViewportId};
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        let mut window = eframe::Frame::_new_kittest();
+        let mut run = |app: &mut PumpkinApp, fullscreen, pressed| {
+            let mut input = egui::RawInput::default();
+            input.viewports.get_mut(&ViewportId::ROOT).unwrap().fullscreen = Some(fullscreen);
+            input.events.push(egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Default::default(),
+            });
+            let output = crate::run_test_ui(&ctx, input, |ui| app.ui(ui, &mut window));
+            output.viewport_output[&ViewportId::ROOT].commands.iter().find_map(|cmd| match cmd {
+                ViewportCommand::Fullscreen(value) => Some(*value),
+                _ => None,
+            })
+        };
+        app.show_panel = false;
+        app.help_tab = Some(crate::app::help::Tab::General);
+        assert_eq!(run(&mut app, true, true), None);
+        assert!(app.help_tab.is_none() && !app.show_panel);
+        assert_eq!(run(&mut app, true, true), None); // held key
+        run(&mut app, true, false);
+        assert_eq!(run(&mut app, true, true), Some(false));
+        assert!(app.show_panel);
+        run(&mut app, false, false);
+        assert_eq!(run(&mut app, false, true), None);
+    }
+
+    #[test]
     fn both_help_shortcuts_toggle_the_dialog() {
         let ctx = Context::default();
         let mut app = test_app(&ctx);

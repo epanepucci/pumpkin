@@ -166,6 +166,7 @@ pub struct PumpkinApp {
     monitor_hold: bool,
     help_tab: Option<help::Tab>,
     show_panel: bool,
+    text_edit_focused: bool,
     dialog: Option<menus::Dialog>,
     show_tooltip: bool,
     /// Output size of "Save PNG" as a percentage of the frame size.
@@ -341,6 +342,7 @@ impl PumpkinApp {
             monitor_hold: false,
             help_tab: None,
             show_panel: true,
+            text_edit_focused: false,
             dialog: None,
             show_tooltip: true,
             save_scale: 100,
@@ -996,12 +998,18 @@ impl PumpkinApp {
         self.fetch_monitor_frame_on_demand(id);
     }
 
-    fn handle_page_keys(&mut self, ctx: &Context) {
-        if self.mask_return_view.is_some() || self.show_goto_frame || self.dialog.is_some()
-            || self.help_tab.is_some() || matches!(self.file_dialog.state(), egui_file_dialog::DialogState::Open)
+    fn dialog_open(&self, ctx: &Context) -> bool {
+        self.show_goto_frame || self.dialog.is_some() || self.help_tab.is_some()
+            || matches!(self.file_dialog.state(), egui_file_dialog::DialogState::Open)
             || egui::Popup::is_any_open(ctx)
-            || ctx.memory(|m| m.focused()).is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some())
-        {
+    }
+
+    fn editing_text(ctx: &Context) -> bool {
+        ctx.memory(|m| m.focused()).is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some())
+    }
+
+    fn handle_page_keys(&mut self, ctx: &Context) {
+        if self.mask_return_view.is_some() || self.dialog_open(ctx) || Self::editing_text(ctx) {
             return;
         }
         let monitoring = self.file_series.is_none() && self.connected;
@@ -1371,7 +1379,7 @@ impl PumpkinApp {
             painter.text(
                 egui::pos2(available.right() - 8.0, available.top() + 8.0),
                 egui::Align2::RIGHT_TOP,
-                "Press F11 to exit fullscreen",
+                "Press Esc or F11 to exit fullscreen",
                 egui::FontId::proportional(12.0),
                 egui::Color32::from_rgba_unmultiplied(255, 255, 255, 160),
             );
@@ -1653,6 +1661,14 @@ impl eframe::App for PumpkinApp {
             self.overlays.show_projections = !self.overlays.show_projections;
         }
         let editing = self.mask_return_view.is_some();
+        // Check before dialogs and animations handle Escape and clear their state.
+        let escape_fullscreen = ctx.input(|i| i.viewport().fullscreen == Some(true)
+            && i.events.iter().any(|event| matches!(event,
+                egui::Event::Key { key: Key::Escape, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none()
+            )))
+            && !self.dialog_open(ctx) && !self.sim.picker_open() && ctx.memory(|m| m.top_modal_layer().is_none())
+            && !self.text_edit_focused && self.cleaner.is_none()
+            && (editing || self.right_drag != RightDrag::LineProfile || self.line_profile_data.is_empty());
         if editing || self.cleaner.is_some() && ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.cleaner = None;
         } else if ctx.input(|i| i.events.iter().any(|event| matches!(event,
@@ -1675,7 +1691,7 @@ impl eframe::App for PumpkinApp {
             self.show_panel = !self.show_panel;
         }
 
-        if ctx.input_mut(|i| i.consume_shortcut(&fullscreen_shortcut)) {
+        if ctx.input_mut(|i| i.consume_shortcut(&fullscreen_shortcut)) || escape_fullscreen {
             let is_fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
             if is_fullscreen {
                 // Exiting fullscreen: ensure the panel is visible.
@@ -1989,6 +2005,8 @@ impl eframe::App for PumpkinApp {
         if !editing && self.right_drag == RightDrag::LineProfile {
             self.show_line_profile_window(ctx);
         }
+        // egui clears focus on Escape before the next ui pass begins.
+        self.text_edit_focused = Self::editing_text(ctx);
     }
 }
 
