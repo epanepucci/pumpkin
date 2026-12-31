@@ -92,16 +92,16 @@ impl PumpkinApp {
             .on_hover_text("Plot counts above the local median. Detection always uses the corrected signal");
         ui.checkbox(&mut cfg.markers, "Show spot markers")
             .on_hover_text("Show detected and predicted positions on the image");
-        ui.collapsing("Peak detection", |ui| {
-            entry(ui, "Minimum SNR", &mut cfg.snr, 100, "Minimum peak height in units of estimated local noise");
-            entry(
-                ui,
-                "Separation (px)",
-                &mut cfg.separation,
-                200,
-                "Minimum distance between peak centres in detector pixels",
-            );
-        });
+        ui.separator();
+        super::preferences::heading(ui, "Peak detection");
+        entry(ui, "Minimum SNR", &mut cfg.snr, 100, "Minimum peak height in units of estimated local noise");
+        entry(
+            ui,
+            "Separation (px)",
+            &mut cfg.separation,
+            200,
+            "Minimum distance between peak centres in detector pixels",
+        );
         if before != (*cfg, self.line_profile_width) {
             self.refresh_profile();
             ui.ctx().request_repaint();

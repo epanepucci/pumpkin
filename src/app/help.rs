@@ -68,7 +68,7 @@ fn general(ui: &mut egui::Ui) {
         ),
         (
             "Measure",
-            "Check Ruler or Line Profile under Statistics and Tools, then right-drag between two points. Release to open the profile window. Adjust sampling in Tools > Preferences > Line Profile.",
+            "Check Ruler or Line Profile under Statistics and Tools, then right-drag between two points. Release to open the profile window. Adjust sampling in Tools > Preferences > Analysis.",
         ),
         (
             "Overlays",
@@ -76,11 +76,15 @@ fn general(ui: &mut egui::Ui) {
         ),
         (
             "Statistics and Tools",
-            "Open this section in the Inspector or Image menu for the ruler and intensity profiles. Distances appear below Ruler. Use × to remove one or Clear to remove all. Adjust plot settings in Tools > Preferences > Integral Projection.",
+            "Open this section in the Inspector or Image menu for the ruler and intensity profiles. Distances appear below Ruler. Use × to remove one or Clear to remove all. Adjust plot settings in Tools > Preferences > Analysis.",
         ),
         (
             "Peak Finder",
             "Under Statistics and Tools, enable Peak Finder to list the strongest pixels at local maxima. Set the limit with Peaks (default 200). Click a row to highlight it or double-click to center it at 200% zoom.",
+        ),
+        (
+            "Save or copy an image",
+            "Use File to save a PNG or copy an image. In Tools > Preferences > Export, choose the image area and set separate PNG and clipboard scales. The dimensions update as you adjust them.",
         ),
         (
             "Watch a live detector",

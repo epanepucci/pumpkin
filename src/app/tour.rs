@@ -51,7 +51,7 @@ impl Step {
             Tools => (
                 "Personalise the viewer",
                 "Tools",
-                "Choose a Right-drag action here. Open Preferences to adjust overlays, Integral Projection and Line Profile settings.",
+                "Choose a Right-drag action here. Open Preferences for overlays and analysis settings. The Export tab previews PNG and clipboard dimensions.",
             ),
             Detector => (
                 "Monitor a detector",

@@ -65,11 +65,13 @@ monitoring is off. The **File** menu on the left contains file commands.
 
 The menu bar groups commands by task.
 
-* **File** opens files, saves PNGs, copies images and sets export options.
+* **File** opens files, saves PNGs and copies images.
 * **View** controls panels, the Dozor chart, beam center, resolution rings, zoom and fullscreen.
 * **Image** provides frame selection, contrast, measurement tools and the pixel tooltip.
 * **Detector** connects to the DCU and controls live monitoring.
-* **Tools** contains the optional pixel mask editor and Preferences.
+* **Tools** contains the optional pixel mask editor, right-drag actions and Preferences.
+  Preferences has five tabs — **General**, **Overlays**, **Analysis**, **Export** and
+  **Remote**. It remembers the last tab during the session.
 * **Help → Usage and controls** (**?** or **F10**) opens **General usage** with a quick
   guide to viewing images. Select **Keybindings** for keyboard shortcuts or
   **Mouse bindings** for pointer gestures. All three tabs show the version and uptime.
@@ -126,7 +128,7 @@ energy, with PNG values stored in eV.
 Click the zoom percentage at the bottom right to choose **Fit image** or
 **Actual size**. Both commands are also in **View**.
 
-The zoom speed of the wheel can be changed in **Tools → Preferences → Viewport**.
+The zoom speed of the wheel can be changed in **Tools → Preferences → General → Viewport**.
 
 When you zoom in far enough (about 15 screen pixels per detector pixel), the
 raw value of each pixel is printed on top of it.
@@ -257,7 +259,7 @@ by default, with a note of how long ago each was seen. Click one to open it. Pum
 missing files and excludes them from the displayed count. The list is
 remembered between sessions. The limit can be changed with
 `recent_monitored_max` in the `[data_browser]` section of the config file, or
-with **Tools → Preferences → Recent scans kept** (lowering it drops
+with **Tools → Preferences → General → Recent scans kept** (lowering it drops
 the oldest entries; the dialog setting is not written back to the config file).
 
 ### Live from the detector
@@ -477,8 +479,8 @@ the open table. Pause a live detector view to inspect a single frame.
 
 Open **Statistics and Tools** in the Inspector or the Image menu.
 Toggle **Integral Projection** with **Ctrl+I** or its checkbox. The plots
-below and to the right of the image sum the visible columns and rows. Expand
-**Tools → Preferences → Integral Projection** to switch to a logarithmic scale
+below and to the right of the image sum the visible columns and rows. Open
+**Tools → Preferences → Analysis → Integral Projection** to switch to a logarithmic scale
 or show the mean instead of the sum.
 
 ### Line Profile
@@ -486,7 +488,7 @@ or show the mean instead of the sum.
 Check **Inspector → Statistics and Tools → Line Profile**. Right-drag along a row of reflections.
 A small live trace appears in a free corner when space permits. Release to
 analyse the row and open the movable Line Profile window.
-Expand **Tools → Preferences → Line Profile** to adjust sampling, lattice analysis,
+Open **Tools → Preferences → Analysis → Line Profile** to adjust sampling, lattice analysis,
 background subtraction, spot markers and peak detection. Changes update the current profile.
 The selection follows frames of the same size. Close the window or press
 **Esc** to clear it.
@@ -663,9 +665,13 @@ Press **Ctrl+S** (or **File → Save PNG**) to save the current image, with
 the current contrast, colormap and overlays, as a PNG in your home directory.
 The file name comes from the dataset name and frame number. Experiment
 metadata (distance, wavelength, pixel size, and so on) is stored in the PNG
-text chunks. By default the PNG uses full detector resolution. Use
-**File → Export settings…** to adjust the PNG and clipboard scales separately
-or to limit both to the visible part of the image.
+text chunks.
+
+In **Tools → Preferences → Export**, set separate scales for **Save PNG**
+and **Clipboard**. With an image open, the tab shows the resulting pixel
+dimensions for each. **Only visible pixels** crops both outputs to the part
+of the detector in view before scaling. Uncheck it to export the full frame.
+At 100%, each detector pixel corresponds to one output pixel.
 
 You can keep browsing while Pumpkin saves the frame and settings captured
 when you pressed **Ctrl+S**. A message shows progress, the saved path or an
@@ -683,7 +689,7 @@ echo '{"file": "/data/run1_master.h5", "frame": 42}' | nc localhost 8100
 ```
 
 The same JSON can be appended to a **commands file**. Enable it and set its
-path and check interval in **Tools → Preferences → Commands file**, or in the config
+path and check interval in **Tools → Preferences → Remote → Commands file**, or in the config
 (`commands_file`, `commands_file_enabled`, `commands_file_poll_interval_ms`).
 Both mechanisms open the file if it isn't already open and jump to the frame.
 

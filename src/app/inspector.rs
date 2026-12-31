@@ -95,14 +95,16 @@ impl PumpkinApp {
         settings_group(ui, |ui| {
             let mut active = self.right_drag == RightDrag::LineProfile;
             ui.checkbox(&mut active, egui::RichText::new("Line Profile").strong())
-                .on_hover_text("Right-drag to sample intensities. Uncheck to return to Foreground. Adjust settings in Tools > Preferences > Line Profile.");
+                .on_hover_text("Right-drag to sample intensities. Uncheck to return to Foreground. Adjust settings in Tools > Preferences > Analysis.");
             self.right_drag.toggle(RightDrag::LineProfile, active);
             egui::Color32::from_rgb(100, 210, 255)
         });
         ui.add_space(6.);
         settings_group(ui, |ui| {
             ui.checkbox(&mut self.overlays.show_projections, egui::RichText::new("Integral Projection").strong())
-                .on_hover_text("Plot row and column intensities (Ctrl+I). Adjust settings in Tools > Preferences > Integral Projection.");
+                .on_hover_text(
+                    "Plot row and column intensities (Ctrl+I). Adjust settings in Tools > Preferences > Analysis.",
+                );
             egui::Color32::from_rgb(255, 190, 60)
         });
         ui.add_space(6.);

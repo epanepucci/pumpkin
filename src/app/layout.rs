@@ -1197,10 +1197,16 @@ mod tests {
         };
         ctx.global_style_mut(|style| style.animation_time = 0.);
         run(vec![]);
-        let arrow = text_center(&run(vec![]), "Line Profile");
-        run(vec![egui::Event::PointerMoved(arrow), press(arrow, true)]);
-        run(vec![press(arrow, false)]);
-        let point = text_center(&run(vec![]), "3");
+        let tab = text_center(&run(vec![]), "Analysis");
+        run(vec![egui::Event::PointerMoved(tab), press(tab, true)]);
+        run(vec![press(tab, false)]);
+        let output = run(vec![]);
+        let detection = text_center(&output, "Peak detection");
+        assert!(text_center(&output, "Line Profile").y < detection.y);
+        for label in ["Minimum SNR", "Separation (px)"] {
+            assert!(text_center(&output, label).y > detection.y);
+        }
+        let point = text_center(&output, "3");
         run(vec![egui::Event::PointerMoved(point), press(point, true)]);
         run(vec![press(point, false)]);
         run(vec![egui::Event::Text("1".into())]);
@@ -1694,6 +1700,41 @@ mod tests {
     }
 
     #[test]
+    fn export_preferences_preview_cropped_and_full_dimensions() {
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        ctx.global_style_mut(|style| style.animation_time = 0.);
+        let bytes = crate::cbf_loader::tests::make_cbf(80, 60, &[0; 4800]);
+        app.display_frame(std::sync::Arc::new(crate::cbf_loader::decode_cbf(&bytes).unwrap()));
+        app.last_viewport_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(24., 16.));
+        app.dialog = Some(crate::app::menus::Dialog::Preferences);
+        let run = |app: &mut PumpkinApp, events| {
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640., 480.)));
+            crate::run_test_ui(&ctx, egui::RawInput { screen_rect, events, ..Default::default() }, |ui| {
+                app.show_dialog(ui.ctx())
+            })
+        };
+        let click = |app: &mut PumpkinApp, label| {
+            let pos = text_center(&run(app, vec![]), label);
+            run(app, vec![egui::Event::PointerMoved(pos), press(pos, true)]);
+            run(app, vec![press(pos, false)]);
+            run(app, vec![])
+        };
+        run(&mut app, vec![]);
+        let output = click(&mut app, "Export");
+        text_center(&output, "24 × 16 px");
+        text_center(&output, "12 × 8 px");
+        let output = click(&mut app, "Only visible pixels");
+        text_center(&output, "80 × 60 px");
+        text_center(&output, "40 × 30 px");
+        assert!(!app.visible_only);
+        let output = click(&mut app, "Remote");
+        text_center(&output, "Watch for new commands");
+        let output = click(&mut app, "Export");
+        text_center(&output, "80 × 60 px");
+    }
+
+    #[test]
     fn projection_preferences_do_not_toggle_the_plots() {
         let ctx = Context::default();
         ctx.global_style_mut(|style| style.animation_time = 0.);
@@ -1704,7 +1745,7 @@ mod tests {
             crate::run_test_ui(&ctx, egui::RawInput { events, ..Default::default() }, |ui| app.show_dialog(ui.ctx()))
         };
         run(vec![]);
-        for label in ["Integral Projection", "Logarithmic scale", "Show mean instead of sum"] {
+        for label in ["Analysis", "Logarithmic scale", "Show mean instead of sum"] {
             let pos = text_center(&run(vec![]), label);
             run(vec![egui::Event::PointerMoved(pos), press(pos, true)]);
             run(vec![press(pos, false)]);
@@ -1742,6 +1783,7 @@ mod tests {
         assert!(!app.overlays.show_resolution_rings);
         click(&mut app, &mut output, "Tools");
         click(&mut app, &mut output, "Preferences…");
+        click(&mut app, &mut output, "Overlays");
         click(&mut app, &mut output, "Beam center");
         click(&mut app, &mut output, "Resolution rings");
         text_center(&output, "Font scale");

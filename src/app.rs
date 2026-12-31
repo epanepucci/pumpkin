@@ -24,6 +24,7 @@ mod menus;
 mod navigation;
 mod peaks;
 mod png_save;
+mod preferences;
 mod ruler;
 mod profile;
 mod theme;
@@ -173,6 +174,7 @@ pub struct PumpkinApp {
     show_panel: bool,
     text_edit_focused: bool,
     dialog: Option<menus::Dialog>,
+    preferences_tab: preferences::Tab,
     show_tooltip: bool,
     /// Output size of "Save PNG" as a percentage of the frame size.
     save_scale: u32,
@@ -352,6 +354,7 @@ impl PumpkinApp {
             show_panel: true,
             text_edit_focused: false,
             dialog: None,
+            preferences_tab: Default::default(),
             show_tooltip: true,
             save_scale: 100,
             png_saves: Default::default(),

@@ -3,7 +3,6 @@ use egui::{Button, Context, Ui};
 
 #[derive(Clone, Copy)]
 pub(super) enum Dialog {
-    Export,
     Connection,
     Preferences,
 }
@@ -12,168 +11,47 @@ impl PumpkinApp {
     pub(super) fn show_dialog(&mut self, ctx: &Context) {
         let Some(dialog) = self.dialog else { return };
         let title = match dialog {
-            Dialog::Export => "Export settings",
             Dialog::Connection => "Detector connection",
             Dialog::Preferences => "Preferences",
         };
         let mut open = true;
-        egui::Window::new(title).open(&mut open).collapsible(false).default_width(340.0).vscroll(true).show(
-            ctx,
-            |ui| {
-                self.dialog_content(ui, dialog);
-            },
-        );
+        let window = egui::Window::new(title).open(&mut open).collapsible(false);
+        match dialog {
+            Dialog::Connection => {
+                window.default_width(340.).vscroll(true).show(ctx, |ui| self.connection_settings(ui));
+            }
+            Dialog::Preferences => {
+                window.default_size([430., 450.]).show(ctx, |ui| self.preferences(ui));
+            }
+        }
         if !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.dialog = None;
         }
     }
 
-    fn dialog_content(&mut self, ui: &mut Ui, dialog: Dialog) {
-        match dialog {
-            Dialog::Export => {
-                ui.horizontal(|ui| {
-                    ui.label("Save scaling factor:");
-                    ui.add(crate::numeric::slider(&mut self.save_scale, 10..=100, "%", Some(10.), false))
-                        .on_hover_text("Set the PNG dimensions as a percentage of the original size");
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Copy scaling factor:");
-                    ui.add(crate::numeric::slider(&mut self.copy_scale, 10..=100, "%", Some(10.), false))
-                        .on_hover_text("Set the clipboard image dimensions as a percentage of the original size");
-                });
-                ui.checkbox(&mut self.visible_only, "Only visible pixels")
-                    .on_hover_text("Save/copy just the part of the image shown in the viewport");
+    fn connection_settings(&mut self, ui: &mut Ui) {
+        if let Some(server) = &self.sim.server {
+            ui.label(format!("Simulated detector · {}", server.url));
+        } else {
+            ui.horizontal(|ui| {
+                ui.label("DCU URL:");
+                ui.add_enabled(!self.connected, egui::TextEdit::singleline(&mut self.dcu_url))
+                    .on_disabled_hover_text("Disconnect before changing the address")
+                    .on_hover_text("Base URL of the detector control unit");
+            });
+        }
+        if self.connected {
+            if ui.button("Disconnect").on_hover_text("Stop monitoring and disconnect from the detector").clicked() {
+                self.disconnect();
             }
-            Dialog::Connection => {
-                if let Some(server) = &self.sim.server {
-                    ui.label(format!("Simulated detector · {}", server.url));
-                } else {
-                    ui.horizontal(|ui| {
-                        ui.label("DCU URL:");
-                        ui.add_enabled(!self.connected, egui::TextEdit::singleline(&mut self.dcu_url))
-                            .on_disabled_hover_text("Disconnect before changing the address")
-                            .on_hover_text("Base URL of the detector control unit");
-                    });
-                }
-                if self.connected {
-                    if ui
-                        .button("Disconnect")
-                        .on_hover_text("Stop monitoring and disconnect from the detector")
-                        .clicked()
-                    {
-                        self.disconnect();
-                    }
-                } else if ui
-                    .add_enabled(
-                        !self.monitor_url().trim().is_empty() && self.sim.pending.is_none(),
-                        Button::new("Connect"),
-                    )
-                    .on_disabled_hover_text("Enter the detector URL first")
-                    .on_hover_text("Start monitoring the detector at this address")
-                    .clicked()
-                {
-                    self.connect();
-                    self.dialog = None;
-                }
-            }
-            Dialog::Preferences => {
-                ui.heading("Viewport");
-                egui::Grid::new("viewport_grid").num_columns(2).show(ui, |ui| {
-                    ui.label("Zoom speed");
-                    ui.add(crate::numeric::slider(&mut self.zoom_speed, 0.001..=0.1, "", Some(0.001), false))
-                        .on_hover_text("Higher values zoom faster with the mouse wheel");
-                    ui.end_row();
-                });
-                ui.checkbox(&mut self.show_tooltip, "Show pixel tooltip")
-                    .on_hover_text("Show pixel coordinates and intensity under the pointer");
-                if let Some(db) = self.data_browser.as_mut() {
-                    let mut max = db.recent_max();
-                    ui.horizontal(|ui| {
-                        ui.label("Recent scans kept:");
-                        ui.add(crate::numeric::entry(&mut max, 0..=200)).on_hover_text(
-                            "Older entries are dropped from the list and from disk (config: recent_monitored_max)",
-                        );
-                        if max != db.recent_max() {
-                            db.set_recent_max(max);
-                        }
-                    });
-                }
-
-                ui.separator();
-                ui.heading("Overlays");
-                let overlays = &mut self.overlays;
-                super::inspector::overlay_group(
-                    ui,
-                    "Beam center",
-                    &mut overlays.beam_center_color,
-                    &mut overlays.beam_center_stroke_width,
-                    None,
-                    |_| {},
-                );
-                ui.add_space(6.0);
-                super::inspector::overlay_group(
-                    ui,
-                    "Resolution rings",
-                    &mut overlays.ring_color,
-                    &mut overlays.ring_stroke_width,
-                    Some(&mut overlays.ring_font_scale),
-                    |_| {},
-                );
-                ui.add_space(6.0);
-                let style = &mut self.ruler.style;
-                super::inspector::overlay_group(
-                    ui,
-                    "Ruler",
-                    &mut style.color,
-                    &mut style.width,
-                    Some(&mut style.font_scale),
-                    |ui| {
-                        ui.label("Offset");
-                        ui.add(crate::numeric::slider(&mut style.offset, 12.0..=90.0, "", Some(1.), false))
-                            .on_hover_text("Distance between the endpoints and dimension line in screen points");
-                        ui.end_row();
-                    },
-                );
-                ui.separator();
-                ui.collapsing(egui::RichText::new("Integral Projection").strong(), |ui| {
-                    ui.checkbox(&mut self.overlays.projections_log, "Logarithmic scale")
-                        .on_hover_text("Make weak peaks easier to see alongside strong peaks");
-                    ui.checkbox(&mut self.overlays.projections_mean, "Show mean instead of sum")
-                        .on_hover_text("Average the visible intensities in each row and column");
-                });
-                ui.separator();
-                ui.collapsing(egui::RichText::new("Line Profile").strong(), |ui| self.profile_controls(ui));
-                ui.separator();
-                ui.heading("Commands file");
-                let mut enabled = self.commands_file_enabled;
-                if ui
-                    .checkbox(&mut enabled, "Enabled")
-                    .on_hover_text("Watch the commands file for new image requests")
-                    .changed()
-                {
-                    self.set_commands_file_enabled(enabled);
-                }
-                egui::Grid::new("commands_file_grid").num_columns(2).show(ui, |ui| {
-                    ui.label("Path");
-                    let path_resp = ui
-                        .text_edit_singleline(&mut self.commands_file_path)
-                        .on_hover_text("Path to the file that receives JSON commands");
-                    ui.end_row();
-                    ui.label("Interval");
-                    let old_interval = self.commands_file_poll_interval_ms;
-                    ui.horizontal(|ui| {
-                        ui.add(crate::numeric::entry(&mut self.commands_file_poll_interval_ms, 50..=60_000))
-                            .on_hover_text("Time between checks for new commands");
-                        ui.label("ms");
-                    });
-                    ui.end_row();
-                    if (path_resp.lost_focus() || old_interval != self.commands_file_poll_interval_ms)
-                        && self.commands_file_enabled
-                    {
-                        self.restart_commands_file_watcher();
-                    }
-                });
-            }
+        } else if ui
+            .add_enabled(!self.monitor_url().trim().is_empty() && self.sim.pending.is_none(), Button::new("Connect"))
+            .on_disabled_hover_text("Enter the detector URL first")
+            .on_hover_text("Start monitoring the detector at this address")
+            .clicked()
+        {
+            self.connect();
+            self.dialog = None;
         }
     }
 
@@ -225,9 +103,6 @@ impl PumpkinApp {
             }
             if item(ui, "Copy image", "Ctrl+C", image) {
                 self.copy_image(ui.ctx());
-            }
-            if item(ui, "Export settings…", "", true) {
-                self.dialog = Some(Dialog::Export);
             }
             ui.separator();
             if item(ui, "Quit", "Ctrl+Q", true) {
