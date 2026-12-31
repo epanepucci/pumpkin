@@ -15,38 +15,57 @@ fn ease(t: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
+fn head_image() -> Option<egui::ColorImage> {
+    let mut head = PumpkinApp::decode_splash_png(include_bytes!("../../artwork/mrs-pumpkin-head-black.png")).ok()?;
+    // The portrait is already white on black. Remove only the dark exterior,
+    // leaving the face opaque so the diffraction image cannot show through.
+    let [w, h] = head.resolution();
+    let pixels = head.pixels_mut();
+    let mut stack = vec![0];
+    while let Some(i) = stack.pop() {
+        if pixels[i].a() == 0 || pixels[i].r() >= 100 {
+            continue;
+        }
+        pixels[i] = Color32::TRANSPARENT;
+        if i >= w {
+            stack.push(i - w);
+        }
+        if i + w < w * h {
+            stack.push(i + w);
+        }
+        if i % w != 0 {
+            stack.push(i - 1);
+        }
+        if i % w + 1 < w {
+            stack.push(i + 1);
+        }
+    }
+
+    // Average the high-resolution artwork before rendering at cameo size.
+    // Color32 stores premultiplied channels, including at transparent edges.
+    const SCALE: usize = 6;
+    let mut small = egui::ColorImage::filled([w / SCALE, h / SCALE], Color32::TRANSPARENT);
+    for (i, pixel) in small.pixels_mut().iter_mut().enumerate() {
+        let x = i % (w / SCALE) * SCALE;
+        let y = i / (w / SCALE) * SCALE;
+        let mut ink = 0;
+        let mut alpha = 0;
+        for row in y..y + SCALE {
+            for p in &pixels[row * w + x..row * w + x + SCALE] {
+                ink += p.r() as usize;
+                alpha += p.a() as usize;
+            }
+        }
+        let gray = (ink / (SCALE * SCALE)) as u8;
+        *pixel = Color32::from_rgba_premultiplied(gray, gray, gray, (alpha / (SCALE * SCALE)) as u8);
+    }
+    Some(small)
+}
+
 impl Cleaner {
     pub(super) fn new(ctx: &Context, app: &PumpkinApp) -> Option<Self> {
-        let mut head =
-            PumpkinApp::decode_splash_png(include_bytes!("../../artwork/mrs-pumpkin-head-black.png")).ok()?;
-        // Key out only the white background connected to the border, keeping the eyes and bow.
-        let [w, h] = head.resolution();
-        let pixels = head.pixels_mut();
-        let mut stack = vec![0];
-        while let Some(i) = stack.pop() {
-            if pixels[i].r() < 155 {
-                continue;
-            }
-            pixels[i] = Color32::TRANSPARENT;
-            if i >= w {
-                stack.push(i - w);
-            }
-            if i + w < w * h {
-                stack.push(i + w);
-            }
-            if i % w != 0 {
-                stack.push(i - 1);
-            }
-            if i % w + 1 < w {
-                stack.push(i + 1);
-            }
-        }
-        // Reverse the black-on-white portrait to match the white chalk sketches.
-        for pixel in pixels {
-            if pixel.a() != 0 {
-                *pixel = Color32::from_gray(255 - pixel.r());
-            }
-        }
+        static HEAD: std::sync::OnceLock<Option<egui::ColorImage>> = std::sync::OnceLock::new();
+        let head = HEAD.get_or_init(head_image).clone()?;
         // Only scan the frame for routines that need diffraction spots.
         let spots = match RandomState::new().hash_one(()) % 6 {
             0 => None,
@@ -212,3 +231,19 @@ fn draw_cloth(p: &Painter, center: Pos2, width: f32, s: f32, t: f32) {
 }
 
 mod spots;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portrait_has_white_lines_on_a_dark_face_and_transparent_exterior() {
+        let head = head_image().unwrap();
+        let [w, h] = head.resolution();
+        let pixels = head.pixels();
+        assert_eq!(pixels[0], Color32::TRANSPARENT);
+        let face = pixels[h / 2 * w + w / 2];
+        assert!(face.a() == 255 && face.r() < 32);
+        assert!(pixels.iter().any(|p| p.r() > 230 && p.a() == 255));
+    }
+}
