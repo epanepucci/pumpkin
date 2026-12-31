@@ -18,7 +18,7 @@ fn ease(t: f32) -> f32 {
 impl Cleaner {
     pub(super) fn new(ctx: &Context, app: &PumpkinApp) -> Option<Self> {
         let mut head =
-            PumpkinApp::decode_splash_png(include_bytes!("../../artwork/mrs-pumpkin-head-small.png")).ok()?;
+            PumpkinApp::decode_splash_png(include_bytes!("../../artwork/mrs-pumpkin-head-black.png")).ok()?;
         // Key out only the white background connected to the border, keeping the eyes and bow.
         let [w, h] = head.resolution();
         let pixels = head.pixels_mut();
