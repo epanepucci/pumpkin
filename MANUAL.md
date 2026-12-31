@@ -52,8 +52,9 @@ windows the buttons show just the left and right panel icons. When space
 is tight during monitoring, open **Menu** to reach the usual menus.
 
 * **Browser** opens the archive on the left when configured.
-* **Inspector** opens interaction settings, contrast, overlays, profiles and metadata
-  on the right. Both panels can be open at once. Drag their edges to resize.
+* **Inspector** opens on the right. Expand **Statistics and Tools** for the
+  line profile, integral projection and ruler.
+  Both panels can be open at once. Drag their edges to resize.
 * The **timeline** below the image appears for multi-frame datasets and
   detector history.
 * **Tab** hides the menu bar, panels and timeline together. Press it again
@@ -65,8 +66,8 @@ monitoring is off. The **File** menu on the left contains file commands.
 The menu bar groups commands by task.
 
 * **File** opens files, saves PNGs, copies images and sets export options.
-* **View** controls panels, the Dozor chart, zoom and fullscreen.
-* **Image** provides frame selection, contrast, overlays, profiles and the pixel tooltip.
+* **View** controls panels, the Dozor chart, beam center, resolution rings, zoom and fullscreen.
+* **Image** provides frame selection, contrast, measurement tools and the pixel tooltip.
 * **Detector** connects to the DCU and controls live monitoring.
 * **Tools** contains the optional pixel mask editor and Preferences.
 * **Help → Usage and controls** (**?** or **F10**) opens **General usage** with a quick
@@ -427,7 +428,7 @@ Its size is set by `loupe_radius` in the config file (half-width in detector pix
 
 ### Right-drag controls
 
-Use **Inspector → Interaction → Right-drag** to choose an action.
+Use **Tools → Right-drag** to choose an action.
 The choices are **Foreground** (default),
 **Ruler**, **Line Profile** or **Off**. Only one action is active at a time.
 The Ruler and Line Profile checkboxes in the Inspector also select the tool.
@@ -436,7 +437,7 @@ Foreground even when right-drag is off.
 
 ### Ruler
 
-Select **Right-drag → Ruler** in **Inspector → Interaction**. Hold the **right mouse button** at the first
+Check **Inspector → Statistics and Tools → Ruler**. Hold the **right mouse button** at the first
 point and drag to the second. The dimension line shows the distance in the
 detector plane. It uses the horizontal and vertical pixel sizes from the
 image metadata and displays millimetres (mm) or micrometres (µm). If either
@@ -444,29 +445,29 @@ pixel size is missing or invalid, the label shows pixels (px).
 
 Right-drag a circular endpoint to move it, or start elsewhere to add another
 measurement. Measurements stay anchored as you pan, zoom or browse frames
-of the same size in the series. Expand **Inspector → Overlays → Ruler** to
-see the measurements. With multiple measurements, each number matches the
-label on the image. Click **×** beside a measurement to remove just that one.
-**Clear** in the right-drag menu or **Inspector → Interaction** removes them all. Turning **Ruler**
-off hides the measurements. Select it again to show them.
+of the same size in the series. Distances appear automatically below **Ruler**
+in **Statistics and Tools**. Each number in the list matches a label on the
+image. Adjust the ruler's appearance and label offset in
+**Tools → Preferences → Overlays → Ruler**. Click **×** beside a measurement to remove just that one.
+**Clear** to the right of **Ruler** removes them all. Turning **Ruler** off
+hides the lines on the image and keeps the distances in the list.
 Opening a different dataset clears the measurements.
 
 ### Integral Projection
 
-Open **Inspector → Profiles** or **Image → Profiles**. Integral Projection and
-Line Profile each start collapsed. Click the arrow to show or hide settings.
-The checkbox enables the tool independently of the arrow.
-
-Toggle **Integral Projection** with **Ctrl+I** or the checkbox in **Profiles**. The plots
-below and to the right of the image sum the visible columns and rows. You can
-switch to a logarithmic scale or show the mean instead of the sum.
+Open **Statistics and Tools** in the Inspector or the Image menu.
+Toggle **Integral Projection** with **Ctrl+I** or its checkbox. The plots
+below and to the right of the image sum the visible columns and rows. Expand
+**Tools → Preferences → Integral Projection** to switch to a logarithmic scale
+or show the mean instead of the sum.
 
 ### Line Profile
 
-Select **Right-drag → Line Profile** in **Inspector → Interaction** or check **Inspector →
-Profiles → Line Profile**. Right-drag along a row of reflections. The window
-shows a live intensity trace while you drag. Release to analyse the row.
-Use **Inspector → Interaction → Profile settings…** to adjust the profile.
+Check **Inspector → Statistics and Tools → Line Profile**. Right-drag along a row of reflections.
+A small live trace appears in a free corner when space permits. Release to
+analyse the row and open the movable Line Profile window.
+Expand **Tools → Preferences → Line Profile** to adjust sampling, lattice analysis,
+background subtraction, spot markers and peak detection. Changes update the current profile.
 The selection follows frames of the same size. Close the window or press
 **Esc** to clear it.
 
@@ -553,21 +554,17 @@ widths use detector pixels. Columns ending in **_A** use ångströms and
 
 ## 9. Overlays and resolution rings
 
-In **Inspector → Overlays**, each group starts collapsed. Click its arrow
-to expand the settings. The checkbox toggles visibility independently.
+Use **View → Beam center** to show the crosshair and **View → Resolution rings**
+to show circles at chosen d-spacings. **Ctrl+R** also toggles the rings.
 
-* **Beam center**: a crosshair at the beam position, with colour and line
-  width.
-* **Resolution rings**: circles at chosen d-spacings, with colour, line width
-  and label size.
-* **Ruler** lets you adjust the colour, line width, label size and distance
-  between the endpoints and the dimension line.
+In **Tools → Preferences → Overlays**, expand **Beam center**, **Resolution rings**
+or **Ruler** to adjust its colour and line width. Resolution rings and Ruler
+also have a font scale for labels. **Offset** sets the distance from the ruler
+endpoints to the dimension line in screen points. Changing appearance leaves
+overlay visibility and the right-drag action unchanged.
 
-Toggle the resolution rings quickly with **Ctrl+R**.
-
-The beam center and resolution rings need the beam geometry (beam centre, detector distance, pixel size and
-wavelength or energy) in the file or from the detector. Without it nothing is
-drawn.
+The crosshair needs a beam position. Resolution rings also require detector
+distance, pixel size and wavelength or energy.
 
 The rings assume a flat detector perpendicular to the beam. Which d-spacings
 are drawn is set in the config file with `[[rings]]` entries; for example, to
@@ -713,7 +710,7 @@ recreates them.
 |---|---|
 | Scroll | Zoom |
 | Left-drag | Pan |
-| Right-drag | Adjust Foreground by default, or choose Ruler, Line Profile or Off in Inspector → Interaction |
+| Right-drag | Adjust Foreground by default, or choose Ruler, Line Profile or Off in Tools → Right-drag |
 | Hold F + left-drag | Change contrast |
 | Hover | Inspect counts and available resolution in the status bar or optional tooltip |
 

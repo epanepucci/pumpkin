@@ -6,25 +6,6 @@ use std::sync::Arc;
 
 impl PumpkinApp {
     pub(super) fn show_inspector_panel(&mut self, ui: &mut Ui) {
-        ui.heading("Interaction");
-        let interaction = ui.horizontal_wrapped(|ui| {
-            ui.label("Right-drag");
-            self.drag_selector(ui);
-        });
-        self.spotlight(Step::Interaction, ui, interaction.response.rect);
-        match self.right_drag {
-            RightDrag::Ruler => {
-                ui.horizontal(|ui| {
-                    ui.label(format!("Measurements: {}", self.ruler.count()));
-                    self.ruler.controls(ui);
-                });
-            }
-            RightDrag::LineProfile => {
-                ui.menu_button("Profile settings…", |ui| self.profile_controls(ui));
-            }
-            _ => {}
-        }
-        ui.separator();
         let contrast = ui.heading("Contrast");
         self.histogram(ui);
         let apply = ui.horizontal_wrapped(|ui| {
@@ -105,60 +86,31 @@ impl PumpkinApp {
         ui.add_space(4.0);
         ui.collapsing("Advanced contrast", |ui| self.advanced_contrast(ui));
         ui.separator();
-        let header = ui.collapsing("Overlays", |ui| self.overlay_settings(ui));
-        self.spotlight(Step::Overlays, ui, header.header_response.rect);
-        let header = ui.collapsing("Profiles", |ui| self.profile_settings(ui));
-        self.spotlight(Step::Profiles, ui, header.header_response.rect);
+        let header = ui.collapsing("Statistics and Tools", |ui| self.statistics_and_tools(ui));
+        self.spotlight(Step::StatisticsAndTools, ui, header.header_response.rect);
         self.metadata_section(ui);
     }
 
-    fn drag_selector(&mut self, ui: &mut Ui) {
-        ui.menu_button(format!("{} ⏷", self.right_drag.label()), |ui| {
-            for mode in [RightDrag::Foreground, RightDrag::Ruler, RightDrag::LineProfile, RightDrag::Off] {
-                if ui.selectable_value(&mut self.right_drag, mode, mode.label()).clicked() {
-                    ui.close();
-                }
-            }
-            if self.right_drag == RightDrag::Ruler {
-                ui.separator();
-                self.ruler.controls(ui);
-            }
-        })
-        .response
-        .on_hover_text("Choose the right-drag action over the image. Hold F and left-drag for Foreground in any mode.");
-    }
-
-    pub(super) fn profile_settings(&mut self, ui: &mut Ui) {
+    pub(super) fn statistics_and_tools(&mut self, ui: &mut Ui) {
         settings_group(ui, |ui| {
-            collapsible_settings(
-                ui,
-                "Integral Projection",
-                &mut self.overlays.show_projections,
-                "Plot row and column intensities for the visible area (Ctrl+I)",
-                |ui| {
-                    ui.checkbox(&mut self.overlays.projections_log, "Logarithmic scale")
-                        .on_hover_text("Make weak peaks easier to see alongside strong peaks");
-                    ui.checkbox(&mut self.overlays.projections_mean, "Show mean instead of sum")
-                        .on_hover_text("Average the visible intensities in each row and column");
-                },
-            );
+            let mut active = self.right_drag == RightDrag::LineProfile;
+            ui.checkbox(&mut active, egui::RichText::new("Line Profile").strong())
+                .on_hover_text("Right-drag to sample intensities. Uncheck to return to Foreground. Adjust settings in Tools > Preferences > Line Profile.");
+            self.right_drag.toggle(RightDrag::LineProfile, active);
+            egui::Color32::from_rgb(100, 210, 255)
+        });
+        ui.add_space(6.);
+        settings_group(ui, |ui| {
+            ui.checkbox(&mut self.overlays.show_projections, egui::RichText::new("Integral Projection").strong())
+                .on_hover_text("Plot row and column intensities (Ctrl+I). Adjust settings in Tools > Preferences > Integral Projection.");
             egui::Color32::from_rgb(255, 190, 60)
         });
         ui.add_space(6.);
         settings_group(ui, |ui| {
-            let mut active = self.right_drag == RightDrag::LineProfile;
-            collapsible_settings(
-                ui,
-                "Line Profile",
-                &mut active,
-                "Assign right-drag to Line Profile. Uncheck to return to Foreground.",
-                |ui| {
-                    ui.small("Enable Line Profile and right-drag to sample intensities.");
-                    self.profile_controls(ui);
-                },
-            );
-            self.right_drag.toggle(RightDrag::LineProfile, active);
-            egui::Color32::from_rgb(100, 210, 255)
+            let mut active = self.right_drag == RightDrag::Ruler;
+            self.ruler.controls(ui, &mut active, self.frame.as_ref().map(|frame| &frame.metadata));
+            self.right_drag.toggle(RightDrag::Ruler, active);
+            self.ruler.style.color.to_opaque()
         });
     }
 
@@ -221,33 +173,6 @@ impl PumpkinApp {
             .on_hover_text("Scale histogram bar heights logarithmically (display only, does not affect the image)");
         ui.add(crate::numeric::slider(&mut self.contrast.histogram_bins, 32..=512, "Bins", Some(32.), false))
             .on_hover_text("Number of histogram bins");
-    }
-
-    pub(super) fn overlay_settings(&mut self, ui: &mut Ui) {
-        let overlays = &mut self.overlays;
-        overlay_group(
-            ui,
-            "Beam center",
-            &mut overlays.show_beam_center,
-            &mut overlays.beam_center_color,
-            &mut overlays.beam_center_stroke_width,
-            None,
-            |_| {},
-        );
-        ui.add_space(6.0);
-        overlay_group(
-            ui,
-            "Resolution rings",
-            &mut overlays.show_resolution_rings,
-            &mut overlays.ring_color,
-            &mut overlays.ring_stroke_width,
-            Some(&mut overlays.ring_font_scale),
-            |_| {},
-        );
-        ui.add_space(6.0);
-        let mut measuring = self.right_drag == RightDrag::Ruler;
-        self.ruler.settings(ui, self.frame.as_deref(), &mut measuring);
-        self.right_drag.toggle(RightDrag::Ruler, measuring);
     }
 
     fn metadata_section(&mut self, ui: &mut Ui) {
@@ -484,26 +409,16 @@ fn settings_group(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> egui::Color32) 
     ui.painter().vline(rect.left() + 1.5, rect.y_range(), egui::Stroke::new(3.0, group.inner));
 }
 
-fn collapsible_settings(ui: &mut Ui, title: &str, enabled: &mut bool, hint: &str, body: impl FnOnce(&mut Ui)) {
-    let id = ui.make_persistent_id(("settings", title));
-    egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
-        .show_header(ui, |ui| {
-            ui.checkbox(enabled, egui::RichText::new(title).strong()).on_hover_text(hint);
-        })
-        .body(body);
-}
-
 pub(super) fn overlay_group(
     ui: &mut Ui,
     title: &str,
-    visible: &mut bool,
     color: &mut egui::Color32,
     width: &mut f32,
     font_scale: Option<&mut f32>,
     extra: impl FnOnce(&mut Ui),
 ) {
     settings_group(ui, |ui| {
-        collapsible_settings(ui, title, visible, &format!("Show or hide {title}"), |ui| {
+        ui.collapsing(egui::RichText::new(title).strong(), |ui| {
             ui.spacing_mut().slider_width = (ui.available_width() - 120.0).clamp(54.0, 100.0);
             egui::Grid::new(title).num_columns(2).min_col_width(62.0).show(ui, |ui| {
                 ui.label("Color");
@@ -516,11 +431,11 @@ pub(super) fn overlay_group(
                 if let Some(scale) = font_scale {
                     ui.label("Font scale");
                     ui.add(crate::numeric::slider(scale, 0.5..=3.0, "", None, false))
-                        .on_hover_text("Resize the measurement labels");
+                        .on_hover_text(format!("Resize the labels for {title}"));
                     ui.end_row();
                 }
+                extra(ui);
             });
-            extra(ui);
         });
         color.to_opaque()
     });

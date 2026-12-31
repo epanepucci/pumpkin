@@ -68,11 +68,15 @@ fn general(ui: &mut egui::Ui) {
         ),
         (
             "Measure",
-            "Choose Ruler or Line Profile from Right-drag under Interaction in the Inspector, then drag between two points with the right button.",
+            "Check Ruler or Line Profile under Statistics and Tools, then right-drag between two points. Release to open the profile window. Adjust sampling in Tools > Preferences > Line Profile.",
         ),
         (
-            "Profile settings",
-            "Open Profiles in the Inspector or Image menu. Use each arrow to expand settings and each checkbox to enable the tool.",
+            "Overlays",
+            "Use View to toggle Beam center and Resolution rings. Adjust their appearance and the ruler style under Tools > Preferences > Overlays.",
+        ),
+        (
+            "Statistics and Tools",
+            "Open this section in the Inspector or Image menu for the ruler and intensity profiles. Distances appear below Ruler. Use × to remove one or Clear to remove all. Adjust plot settings in Tools > Preferences > Integral Projection.",
         ),
         (
             "Watch a live detector",
@@ -113,7 +117,7 @@ const MOUSE: &[Binding] = &[
     ("Left-drag", "Pan the image"),
     (
         "Right-drag",
-        "Adjust Foreground by default. Choose Ruler, Line Profile or Off under Interaction in the Inspector to change this action.",
+        "Adjust Foreground by default. Choose Ruler, Line Profile or Off under Tools > Right-drag to change this action.",
     ),
     ("Hold F + left-drag", "Adjust Foreground in any right-drag mode"),
     ("Hover over timeline", "Preview a position without loading a frame"),

@@ -766,6 +766,48 @@ mod tests {
     }
 
     #[test]
+    fn line_profile_keeps_the_top_left_drag_clear() {
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        let frame =
+            crate::cbf_loader::decode_cbf(&crate::cbf_loader::tests::make_cbf(128, 128, &[10; 128 * 128])).unwrap();
+        app.on_new_frame(std::sync::Arc::new(frame));
+        app.right_drag = RightDrag::LineProfile;
+        let run = |app: &mut PumpkinApp, events| {
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200., 800.)));
+            crate::run_test_ui(&ctx, egui::RawInput { screen_rect, events, ..Default::default() }, |ui| {
+                app.show_viewport(&ctx, ui, None);
+                app.show_line_profile_window(&ctx);
+            })
+        };
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let window = || ctx.memory(|m| m.area_rect(egui::Id::unique("Line Profile")));
+        run(&mut app, vec![]);
+        app.view = Default::default();
+        let a = app.last_viewport_rect.min + egui::vec2(10., 10.);
+        let b = a + egui::vec2(90., 45.);
+        run(&mut app, vec![egui::Event::PointerMoved(a), button(a, true)]);
+        let preview = run(&mut app, vec![egui::Event::PointerMoved(b)]);
+        assert!(app.profile_dragging && !app.line_profile_data.is_empty());
+        let trace = preview
+            .shapes
+            .iter()
+            .find(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "0.0 px"))
+            .expect("live trace axis");
+        assert!(!trace.clip_rect.intersects(egui::Rect::from_two_pos(a, b)));
+        assert!(window().is_none());
+        run(&mut app, vec![button(b, false)]);
+        run(&mut app, vec![]);
+        assert!(app.profile_analysis.is_some());
+        assert!(!window().unwrap().intersects(egui::Rect::from_two_pos(a, b)));
+    }
+
+    #[test]
     fn tour_from_help_visits_widgets_without_an_image() {
         let ctx = Context::default();
         ctx.global_style_mut(|style| style.animation_time = 0.);
@@ -800,11 +842,9 @@ mod tests {
             Step::Detector,
             Step::Tools,
             Step::Inspector,
-            Step::Interaction,
             Step::Contrast,
             Step::Palette,
-            Step::Overlays,
-            Step::Profiles,
+            Step::StatisticsAndTools,
             Step::Metadata,
         ] {
             assert_eq!(app.tour.as_ref().unwrap().step(), step);
@@ -851,7 +891,7 @@ mod tests {
         run(&mut app, 7.3, Some(egui::Key::Space));
         run(&mut app, 15., None);
         assert_eq!(app.tour.as_ref().unwrap().step(), Step::Browser);
-        for i in 1..=12 {
+        for i in 1..=10 {
             run(&mut app, 15. + i as f64 * 0.05, Some(egui::Key::ArrowRight));
         }
         assert_eq!(app.tour.as_ref().unwrap().step(), Step::Timeline);
@@ -1149,13 +1189,15 @@ mod tests {
         app.line_profile_start = Some(egui::pos2(0., 1.));
         app.line_profile_end = Some(egui::pos2(2., 1.));
         app.line_profile_data = vec![3.; 3];
+        app.dialog = Some(crate::app::menus::Dialog::Preferences);
         let mut run = |events| {
             crate::run_test_ui(&ctx, egui::RawInput { events, ..Default::default() }, |ui| {
-                app.profile_settings(ui);
+                app.show_dialog(ui.ctx());
             })
         };
         ctx.global_style_mut(|style| style.animation_time = 0.);
-        let arrow = profile_arrow(&ctx, &run(vec![]), "Line Profile");
+        run(vec![]);
+        let arrow = text_center(&run(vec![]), "Line Profile");
         run(vec![egui::Event::PointerMoved(arrow), press(arrow, true)]);
         run(vec![press(arrow, false)]);
         let point = text_center(&run(vec![]), "3");
@@ -1507,47 +1549,114 @@ mod tests {
             .unwrap_or_else(|| panic!("Missing {label}"))
     }
 
-    fn profile_arrow(ctx: &Context, output: &egui::FullOutput, label: &str) -> egui::Pos2 {
-        // The disclosure button occupies the indent after the group margin.
-        egui::pos2(11. + ctx.global_style().spacing.indent / 2., text_center(output, label).y)
-    }
-
     #[test]
-    fn profile_arrows_expand_independently_of_tool_selection() {
+    fn statistics_and_tools_keeps_settings_separate_from_tool_selection() {
         let ctx = Context::default();
         ctx.global_style_mut(|style| style.animation_time = 0.);
         let mut app = test_app(&ctx);
         app.right_drag = RightDrag::Ruler;
         app.overlays.show_projections = false;
         let run = |app: &mut PumpkinApp, events| {
-            crate::run_test_ui(&ctx, egui::RawInput { events, ..Default::default() }, |ui| app.profile_settings(ui))
+            crate::run_test_ui(&ctx, egui::RawInput { events, ..Default::default() }, |ui| app.statistics_and_tools(ui))
         };
         let visible = |out: &egui::FullOutput, label: &str| {
             out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label))
         };
         let mut output = run(&mut app, vec![]);
+        assert!(!visible(&output, "Beam center") && !visible(&output, "Resolution rings"));
+        let [line, projection, ruler] =
+            ["Line Profile", "Integral Projection", "Ruler"].map(|label| text_center(&output, label).y);
+        assert!(line < projection && projection < ruler);
         assert!(!visible(&output, "Logarithmic scale") && !visible(&output, "Width (px)"));
-        for (label, arrow, projection_open, line_open) in [
-            ("Integral Projection", true, true, false),
-            ("Line Profile", true, true, true),
-            ("Integral Projection", true, false, true),
-            ("Line Profile", true, false, false),
-            ("Line Profile", false, false, false),
-            ("Integral Projection", false, false, false),
+        for (label, expected) in [
+            ("Ruler", RightDrag::Foreground),
+            ("Ruler", RightDrag::Ruler),
+            ("Line Profile", RightDrag::LineProfile),
+            ("Integral Projection", RightDrag::LineProfile),
         ] {
-            let pos = if arrow { profile_arrow(&ctx, &output, label) } else { text_center(&output, label) };
+            let pos = text_center(&output, label);
             run(&mut app, vec![egui::Event::PointerMoved(pos), press(pos, true)]);
             run(&mut app, vec![press(pos, false)]);
             output = run(&mut app, vec![]);
-            assert_eq!(visible(&output, "Logarithmic scale"), projection_open);
-            assert_eq!(visible(&output, "Width (px)"), line_open);
-            if arrow {
-                assert_eq!(app.right_drag, RightDrag::Ruler);
-                assert!(!app.overlays.show_projections);
+            assert_eq!(app.right_drag, expected);
+            for setting in ["Offset", "Logarithmic scale", "Show mean instead of sum", "Width (px)", "Lattice analysis"]
+            {
+                assert!(!visible(&output, setting));
             }
         }
-        assert_eq!(app.right_drag, RightDrag::LineProfile);
         assert!(app.overlays.show_projections);
+    }
+
+    #[test]
+    fn projection_preferences_do_not_toggle_the_plots() {
+        let ctx = Context::default();
+        ctx.global_style_mut(|style| style.animation_time = 0.);
+        let mut app = test_app(&ctx);
+        app.dialog = Some(crate::app::menus::Dialog::Preferences);
+        let before = (app.overlays.projections_log, app.overlays.projections_mean, app.overlays.show_projections);
+        let mut run = |events| {
+            crate::run_test_ui(&ctx, egui::RawInput { events, ..Default::default() }, |ui| app.show_dialog(ui.ctx()))
+        };
+        run(vec![]);
+        for label in ["Integral Projection", "Logarithmic scale", "Show mean instead of sum"] {
+            let pos = text_center(&run(vec![]), label);
+            run(vec![egui::Event::PointerMoved(pos), press(pos, true)]);
+            run(vec![press(pos, false)]);
+            run(vec![]);
+        }
+        assert_eq!(app.overlays.projections_log, !before.0);
+        assert_eq!(app.overlays.projections_mean, !before.1);
+        assert_eq!(app.overlays.show_projections, before.2);
+    }
+
+    #[test]
+    fn view_toggles_overlays_and_preferences_only_expands_their_settings() {
+        let ctx = Context::default();
+        ctx.global_style_mut(|style| style.animation_time = 0.);
+        let mut app = test_app(&ctx);
+        app.overlays.show_beam_center = false;
+        app.overlays.show_resolution_rings = true;
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut run = |app: &mut PumpkinApp, events| {
+            crate::run_test_ui(&ctx, egui::RawInput { events, ..Default::default() }, |ui| app.ui(ui, &mut frame))
+        };
+        let mut output = run(&mut app, vec![]);
+        let mut click = |app: &mut PumpkinApp, output: &mut egui::FullOutput, label: &str| {
+            let pos = text_center(output, label);
+            run(app, vec![egui::Event::PointerMoved(pos), press(pos, true)]);
+            run(app, vec![press(pos, false)]);
+            run(app, vec![]);
+            *output = run(app, vec![]);
+        };
+        click(&mut app, &mut output, "View");
+        click(&mut app, &mut output, "Beam center");
+        assert!(app.overlays.show_beam_center && app.overlays.show_resolution_rings);
+        click(&mut app, &mut output, "View");
+        click(&mut app, &mut output, "Resolution rings");
+        assert!(!app.overlays.show_resolution_rings);
+        click(&mut app, &mut output, "Tools");
+        click(&mut app, &mut output, "Preferences…");
+        click(&mut app, &mut output, "Beam center");
+        click(&mut app, &mut output, "Resolution rings");
+        text_center(&output, "Font scale");
+        assert_eq!(
+            output
+                .shapes
+                .iter()
+                .filter(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Color"))
+                .count(),
+            2
+        );
+        // Collapse the other sections so the full ruler grid fits in the dialog.
+        click(&mut app, &mut output, "Resolution rings");
+        click(&mut app, &mut output, "Beam center");
+        let mode = app.right_drag;
+        click(&mut app, &mut output, "Ruler");
+        assert_eq!(app.right_drag, mode);
+        for label in ["Color", "Width", "Font scale", "Offset"] {
+            text_center(&output, label);
+        }
+        assert!(app.overlays.show_beam_center && !app.overlays.show_resolution_rings);
     }
 
     #[test]
@@ -1568,11 +1677,11 @@ mod tests {
         let inspector = text_center(&output, "Inspector");
         assert!(browser.x < 100. && inspector.x > 540.);
         assert!(browser.y < 60. && inspector.y < 60.);
-        assert!(text_center(&output, "Interaction").y < 100.);
+        assert!(text_center(&output, "Contrast").y < 100.);
     }
 
     #[test]
-    fn menu_edges_inspector_drag_selector_and_status_zoom() {
+    fn menu_edges_tools_drag_selector_and_status_zoom() {
         let ctx = Context::default();
         let mut app = test_app(&ctx);
         let image = crate::cbf_loader::decode_cbf(&crate::cbf_loader::tests::make_cbf(64, 64, &[1; 4096])).unwrap();
@@ -1604,16 +1713,13 @@ mod tests {
         click(&mut app, &zoom);
         click(&mut app, "Actual size");
         assert_eq!(app.view.zoom, 1.);
-        click(&mut app, "Inspector");
-        click(&mut app, "Foreground ⏷");
-        click(&mut app, "Ruler");
-        assert_eq!(app.right_drag, RightDrag::Ruler);
-        click(&mut app, "Ruler ⏷");
-        click(&mut app, "Line Profile");
-        assert_eq!(app.right_drag, RightDrag::LineProfile);
-        let output = run(&mut app, vec![]);
-        assert!(text_center(&output, "Line Profile ⏷").y > 32.);
-        assert!(text_center(&output, "Profile settings…").y > 32.);
+        // Keep the Inspector closed so its Foreground slider cannot be mistaken for the menu item.
+        for mode in [RightDrag::Ruler, RightDrag::LineProfile, RightDrag::Off, RightDrag::Foreground] {
+            click(&mut app, "Tools");
+            click(&mut app, "Right-drag");
+            click(&mut app, mode.label());
+            assert_eq!(app.right_drag, mode);
+        }
     }
 
     #[test]

@@ -12,11 +12,9 @@ pub(super) enum Step {
     Detector,
     Tools,
     Inspector,
-    Interaction,
     Contrast,
     Palette,
-    Overlays,
-    Profiles,
+    StatisticsAndTools,
     Metadata,
     Timeline,
     Status,
@@ -41,19 +39,19 @@ impl Step {
                 "Open the left panel to find datasets and recent scans. Use the star beside a scan to bookmark it.",
             ),
             View => (
-                "Make room for the image",
+                "Choose what to show",
                 "Tab",
-                "View controls the side panels and zoom. Press Tab to hide the controls, then Tab again to restore them.",
+                "Toggle Beam center and Resolution rings here. Ctrl+R toggles rings. Press Tab to hide or restore the controls.",
             ),
             Image => (
                 "Adjust the display",
                 "Image",
-                "Find contrast, overlays and profiles here even when the Inspector is closed. Pixel tooltip adds a readout beside the pointer.",
+                "Find contrast and measurement tools here even when the Inspector is closed. Pixel tooltip adds a readout beside the pointer.",
             ),
             Tools => (
                 "Personalise the viewer",
                 "Tools",
-                "Preferences controls wheel zoom speed and the pixel tooltip. Detector installations may also offer the pixel mask editor.",
+                "Choose a Right-drag action here. Open Preferences to adjust overlays, Integral Projection and Line Profile settings.",
             ),
             Detector => (
                 "Monitor a detector",
@@ -65,11 +63,6 @@ impl Step {
                 "Inspector",
                 "This button toggles the right panel. The tour will show its controls even if you usually keep it closed.",
             ),
-            Interaction => (
-                "Choose a mouse tool",
-                "Right-drag",
-                "Adjust Foreground, measure with Ruler or sample a Line Profile. Hold F and left-drag to adjust Foreground in any mode.",
-            ),
             Contrast => (
                 "Find weak spots",
                 "Contrast",
@@ -80,15 +73,10 @@ impl Step {
                 "Colormap",
                 "The strip previews how counts map to colours. Try Grayscale for a neutral view or Inferno to distinguish intensity ranges.",
             ),
-            Overlays => (
-                "Locate reflections",
-                "Overlays",
-                "Show the beam centre or resolution rings when geometry is available. Expand a row to change its style.",
-            ),
-            Profiles => (
-                "Compare intensities",
+            StatisticsAndTools => (
+                "Statistics and Tools",
                 "Ctrl+I",
-                "Toggle Integral Projection to plot rows and columns. For a single row of spots, select Line Profile and right-drag across it.",
+                "Check Ruler or Line Profile, then right-drag on the image. Ctrl+I toggles Integral Projection to plot row and column intensities.",
             ),
             Metadata => (
                 "Check the experiment",
@@ -124,7 +112,7 @@ impl Step {
     }
 
     pub(super) fn in_inspector(self) -> bool {
-        matches!(self, Interaction | Contrast | Palette | Overlays | Profiles | Metadata)
+        matches!(self, Contrast | Palette | StatisticsAndTools | Metadata)
     }
 
     pub(super) fn demo(self) -> bool {
@@ -163,19 +151,7 @@ impl PumpkinApp {
         if self.data_browser.is_some() {
             steps.push(Browser);
         }
-        steps.extend([
-            View,
-            Image,
-            Detector,
-            Tools,
-            Inspector,
-            Interaction,
-            Contrast,
-            Palette,
-            Overlays,
-            Profiles,
-            Metadata,
-        ]);
+        steps.extend([View, Image, Detector, Tools, Inspector, Contrast, Palette, StatisticsAndTools, Metadata]);
         if self.file_series.as_ref().is_some_and(|s| s.len() > 1) {
             steps.push(Timeline);
         }

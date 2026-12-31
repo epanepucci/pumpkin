@@ -4,6 +4,7 @@ use line_profile::{Analysis, export};
 
 #[derive(Default)]
 pub(super) struct ProfileUi {
+    pub(super) place_window: bool,
     pinned: Option<usize>,
     pub(super) highlight: Option<usize>,
     message: Option<String>,
@@ -17,6 +18,23 @@ const OBSERVED: Color32 = Color32::from_rgb(255, 200, 50);
 const PREDICTED: Color32 = Color32::from_rgb(117, 231, 206);
 const REJECTED: Color32 = Color32::from_rgb(245, 120, 100);
 const TRACE: Color32 = Color32::from_rgb(100, 210, 255);
+
+// Test the two screen axes and the normal to the line, so a diagonal
+// selection can still leave space in the corners of its bounding box.
+fn overlaps_line(rect: Rect, [a, b]: [Pos2; 2], margin: f32) -> bool {
+    let rect = rect.expand(margin);
+    let normal = (b - a).rot90();
+    rect.intersects(Rect::from_two_pos(a, b))
+        && (rect.center() - a).dot(normal).abs() <= rect.size().dot(normal.abs()) * 0.5
+}
+
+fn profile_corner(bounds: Rect, size: egui::Vec2, line: [Pos2; 2], margin: f32) -> Option<Rect> {
+    [Align2::RIGHT_BOTTOM, Align2::LEFT_BOTTOM, Align2::RIGHT_TOP, Align2::LEFT_TOP]
+        .map(|corner| corner.align_size_within_rect(size, bounds))
+        .into_iter()
+        .filter(|r| bounds.contains_rect(*r) && !overlaps_line(*r, line, margin))
+        .max_by(|a, b| a.distance_to_pos(line[0]).total_cmp(&b.distance_to_pos(line[0])))
+}
 
 impl PumpkinApp {
     pub(super) fn clear_profile(&mut self) {
@@ -94,13 +112,52 @@ impl PumpkinApp {
         if self.line_profile_data.is_empty() {
             return;
         }
+        let (Some(a), Some(b)) = (self.line_profile_start, self.line_profile_end) else { return };
+        let viewport = self.last_viewport_rect;
+        let line = self
+            .profile_analysis
+            .as_ref()
+            .map_or([a, b], |result| result.line)
+            .map(|p| self.view.image_to_screen(p, viewport.min));
+        let margin = 16. + self.line_profile_width as f32 * self.view.zoom * 0.5;
+        if self.profile_dragging {
+            // Painting directly keeps pointer input with the image, even on a second drag.
+            let size = (viewport.size() * 0.35).min(vec2(320., 140.));
+            if size.x >= 180.
+                && size.y >= 90.
+                && let Some(rect) = profile_corner(viewport.shrink(8.), size, line, margin)
+            {
+                let painter = ctx
+                    .layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("profile_preview")))
+                    .with_clip_rect(rect);
+                painter.rect_filled(rect, 4., Color32::from_black_alpha(220));
+                let area = Rect::from_min_max(rect.min + vec2(56., 12.), rect.max - vec2(12., 22.));
+                plot(&painter, area, &self.line_profile_data, None, None);
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.clear_profile();
+            }
+            return;
+        }
+
+        let title = "Line Profile";
+        let id = egui::Id::unique(title);
+        let mut window = egui::Window::new(title);
+        if std::mem::take(&mut self.profile_ui.place_window) {
+            let previous = ctx.memory(|m| m.area_rect(id));
+            let bounds = ctx.content_rect().shrink(8.);
+            let size = previous.map_or(vec2(620., 380.), |rect| rect.size()).min(bounds.size());
+            if previous.is_none_or(|r| overlaps_line(r, line, margin))
+                && let Some(rect) = profile_corner(bounds, size, line, margin)
+                    .or_else(|| profile_corner(bounds, size, [line[0]; 2], 8.))
+            {
+                window = window.current_pos(rect.min);
+            }
+        }
         let mut open = true;
-        egui::Window::new("Line Profile")
-            .resizable(true)
-            .default_size([600., 325.])
-            .min_size([385., 275.])
-            .open(&mut open)
-            .show(ctx, |ui| {
+        window.id(id).resizable(true).default_size([600., 325.]).min_size([385., 275.]).open(&mut open).show(
+            ctx,
+            |ui| {
                 if let Some(result) = &self.profile_analysis {
                     result.summary(ui, self.profile_settings.lattice);
                     ui.horizontal_wrapped(|ui| {
@@ -126,8 +183,6 @@ impl PumpkinApp {
                             ui.small("Hover to inspect · click to pin or release");
                         }
                     });
-                } else {
-                    ui.small("Live profile · release to analyse");
                 }
                 let mut size = ui.available_size();
                 size.y = (size.y - 46.).max(70.);
@@ -181,7 +236,8 @@ impl PumpkinApp {
                         m.snr, a.raw[m.sample], a.background[m.sample]
                     ));
                 }
-            });
+            },
+        );
         if !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.clear_profile();
         }

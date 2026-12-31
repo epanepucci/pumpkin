@@ -1264,6 +1264,7 @@ impl PumpkinApp {
                 }
                 self.profile_dragging = response.dragged_by(button);
                 self.refresh_profile();
+                self.profile_ui.place_window = !self.profile_dragging;
                 ctx.request_repaint();
             }
         }

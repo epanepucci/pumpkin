@@ -36,44 +36,22 @@ impl Ruler {
         self.measurements.dragging = None;
     }
 
-    pub fn count(&self) -> usize {
-        self.measurements.dimensions.len()
-    }
-
-    pub fn controls(&mut self, ui: &mut Ui) {
-        if ui
-            .add_enabled(!self.measurements.dimensions.is_empty(), egui::Button::new("Clear"))
-            .on_hover_text("Clear all ruler measurements")
-            .clicked()
-        {
-            self.clear();
-        }
-    }
-
-    pub fn settings(&mut self, ui: &mut Ui, frame: Option<&Frame>, enabled: &mut bool) {
-        let style = &mut self.style;
-        let measurements = &mut self.measurements;
-        super::inspector::overlay_group(
-            ui,
-            "Ruler",
-            enabled,
-            &mut style.color,
-            &mut style.width,
-            Some(&mut style.font_scale),
-            |ui| {
-                egui::Grid::new("ruler_offset").num_columns(2).min_col_width(62.).show(ui, |ui| {
-                    ui.label("Offset");
-                    ui.add(crate::numeric::slider(&mut style.offset, 12.0..=90.0, "", Some(1.), false))
-                        .on_hover_text("Distance between the endpoints and dimension line in screen points");
-                    ui.end_row();
-                });
-                if let Some(frame) = frame {
-                    measurements.list(ui, &frame.metadata);
+    pub fn controls(&mut self, ui: &mut Ui, active: &mut bool, metadata: Option<&FrameMetadata>) {
+        ui.horizontal(|ui| {
+            ui.checkbox(active, egui::RichText::new("Ruler").strong())
+                .on_hover_text("Right-drag to measure distances. Uncheck to return to Foreground. Change appearance in Tools > Preferences > Overlays.");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_enabled(!self.measurements.dimensions.is_empty(), egui::Button::new("Clear"))
+                    .on_hover_text("Clear all ruler measurements")
+                    .clicked()
+                {
+                    self.clear();
                 }
-            },
-        );
-        if !*enabled {
-            self.measurements.dragging = None;
+            });
+        });
+        if let Some(metadata) = metadata {
+            self.measurements.list(ui, metadata);
         }
     }
 
@@ -144,11 +122,6 @@ impl Measurements {
     }
 
     fn list(&mut self, ui: &mut Ui, metadata: &FrameMetadata) {
-        if self.dimensions.is_empty() {
-            ui.small("Right-drag on the image to measure.");
-            return;
-        }
-        ui.separator();
         let mut remove = None;
         for i in 0..self.dimensions.len() {
             ui.horizontal(|ui| {
@@ -234,6 +207,47 @@ fn dimension(p: &Painter, a: Pos2, b: Pos2, text: &str, style: &Style) {
 mod tests {
     use super::*;
     use egui::{Context, Event, Modifiers, RawInput, Sense, pos2};
+
+    #[test]
+    fn ruler_row_shows_distances_and_clears_without_changing_tool() {
+        let ctx = Context::default();
+        let mut ruler = Ruler::default();
+        ruler.measurements.dimensions.push([Pos2::ZERO, pos2(3., 4.)]);
+        let mut active = true;
+        let mut run = |events| {
+            crate::run_test_ui(&ctx, RawInput { events, ..Default::default() }, |ui| {
+                ui.set_width(240.);
+                ruler.controls(ui, &mut active, Some(&FrameMetadata::default()));
+            })
+        };
+        let output = run(vec![]);
+        let center = |label: &str| {
+            output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect().center()),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let pos = center("Clear");
+        assert!(pos.x > 200. && (pos.y - center("Ruler").y).abs() < 3.);
+        assert!(center("5.00 px").y > pos.y);
+        assert!(
+            !output
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().starts_with("Measurements:")))
+        );
+        for pressed in [true, false] {
+            run(vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE },
+            ]);
+        }
+        assert!(ruler.measurements.dimensions.is_empty() && active);
+    }
 
     #[test]
     fn remove_only_the_clicked_measurement() {

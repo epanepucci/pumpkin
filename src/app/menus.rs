@@ -1,4 +1,4 @@
-use super::{PumpkinApp, theme::Sidebar, tour::Step};
+use super::{PumpkinApp, RightDrag, theme::Sidebar, tour::Step};
 use egui::{Button, Context, Ui};
 
 #[derive(Clone, Copy)]
@@ -100,6 +100,50 @@ impl PumpkinApp {
                 }
 
                 ui.separator();
+                ui.heading("Overlays");
+                let overlays = &mut self.overlays;
+                super::inspector::overlay_group(
+                    ui,
+                    "Beam center",
+                    &mut overlays.beam_center_color,
+                    &mut overlays.beam_center_stroke_width,
+                    None,
+                    |_| {},
+                );
+                ui.add_space(6.0);
+                super::inspector::overlay_group(
+                    ui,
+                    "Resolution rings",
+                    &mut overlays.ring_color,
+                    &mut overlays.ring_stroke_width,
+                    Some(&mut overlays.ring_font_scale),
+                    |_| {},
+                );
+                ui.add_space(6.0);
+                let style = &mut self.ruler.style;
+                super::inspector::overlay_group(
+                    ui,
+                    "Ruler",
+                    &mut style.color,
+                    &mut style.width,
+                    Some(&mut style.font_scale),
+                    |ui| {
+                        ui.label("Offset");
+                        ui.add(crate::numeric::slider(&mut style.offset, 12.0..=90.0, "", Some(1.), false))
+                            .on_hover_text("Distance between the endpoints and dimension line in screen points");
+                        ui.end_row();
+                    },
+                );
+                ui.separator();
+                ui.collapsing(egui::RichText::new("Integral Projection").strong(), |ui| {
+                    ui.checkbox(&mut self.overlays.projections_log, "Logarithmic scale")
+                        .on_hover_text("Make weak peaks easier to see alongside strong peaks");
+                    ui.checkbox(&mut self.overlays.projections_mean, "Show mean instead of sum")
+                        .on_hover_text("Average the visible intensities in each row and column");
+                });
+                ui.separator();
+                ui.collapsing(egui::RichText::new("Line Profile").strong(), |ui| self.profile_controls(ui));
+                ui.separator();
                 ui.heading("Commands file");
                 let mut enabled = self.commands_file_enabled;
                 if ui
@@ -197,7 +241,7 @@ impl PumpkinApp {
                     .on_hover_text("Browse datasets, recent scans and bookmarks");
             }
             ui.checkbox(&mut self.show_inspector, Sidebar::Inspector.name())
-                .on_hover_text("Show or hide contrast, overlays and metadata");
+                .on_hover_text("Show or hide contrast, measurement tools and metadata");
             if self.dozor_data.is_some() {
                 let mut visible = !self.dozor_collapsed;
                 if ui
@@ -208,6 +252,12 @@ impl PumpkinApp {
                     self.dozor_collapsed = !visible;
                 }
             }
+            ui.separator();
+            ui.checkbox(&mut self.overlays.show_beam_center, "Beam center")
+                .on_hover_text("Mark the beam position. Change color and width in Tools > Preferences > Overlays.");
+            ui.checkbox(&mut self.overlays.show_resolution_rings, "Resolution rings").on_hover_text(
+                "Show resolution rings (Ctrl+R). Change their appearance in Tools > Preferences > Overlays.",
+            );
             ui.separator();
             self.zoom_menu(ui);
             if item(ui, "Hide controls", "Tab", true) {
@@ -232,8 +282,7 @@ impl PumpkinApp {
             }
             ui.checkbox(&mut self.contrast.auto, "Auto on each new frame")
                 .on_hover_text("Recalculate contrast whenever a new frame loads");
-            ui.menu_button("Overlays", |ui| self.overlay_settings(ui));
-            ui.menu_button("Profiles", |ui| self.profile_settings(ui));
+            ui.menu_button("Statistics and Tools", |ui| self.statistics_and_tools(ui));
             ui.checkbox(&mut self.show_tooltip, "Pixel tooltip")
                 .on_hover_text("Show pixel coordinates and intensity under the pointer");
         });
@@ -264,6 +313,15 @@ impl PumpkinApp {
             if self.can_edit_detector() && item(ui, "Pixel mask editor…", "", true) {
                 self.enter_mask_editor();
             }
+            ui.menu_button("Right-drag", |ui| {
+                for mode in [RightDrag::Foreground, RightDrag::Ruler, RightDrag::LineProfile, RightDrag::Off] {
+                    if ui.selectable_value(&mut self.right_drag, mode, mode.label()).clicked() {
+                        ui.close();
+                    }
+                }
+            })
+            .response
+            .on_hover_text("Choose the right-drag action. Hold F and left-drag for Foreground in any mode.");
             if item(ui, "Preferences…", "", true) {
                 self.dialog = Some(Dialog::Preferences);
             }
