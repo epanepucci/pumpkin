@@ -106,7 +106,7 @@ const KEYS: &[Binding] = &[
     ("Hold Z", "Show the loupe over the image"),
     ("Ctrl+R", "Toggle resolution rings"),
     ("Ctrl+I", "Toggle Integral Projection"),
-    ("Ctrl+S", "Save image as PNG"),
+    ("Ctrl+S", "Save the current frame as a PNG in the background"),
     ("Ctrl+C", "Copy image to the clipboard"),
     ("Tab", "Hide / show controls outside the mask editor"),
     ("F11", "Toggle fullscreen"),

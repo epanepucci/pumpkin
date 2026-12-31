@@ -5,6 +5,20 @@ pub(super) const ACCENT: Color32 = Color32::from_rgb(233, 144, 66);
 const PANEL: Color32 = Color32::from_rgb(29, 32, 37);
 const BORDER: Color32 = Color32::from_rgb(53, 58, 66);
 
+pub(super) const NOTICE_INK: Color32 = Color32::from_rgb(145, 58, 9);
+
+pub(super) fn notification(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::popup(ui.style())
+        .fill(Color32::from_gray(226))
+        .stroke(Stroke::new(1., ACCENT))
+        .corner_radius(6)
+        .inner_margin(egui::Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.visuals_mut().override_text_color = Some(NOTICE_INK);
+            contents(ui);
+        });
+}
+
 pub(super) fn apply(ctx: &Context) {
     ctx.set_theme(egui::Theme::Dark);
     ctx.style_mut_of(egui::Theme::Dark, |style| {

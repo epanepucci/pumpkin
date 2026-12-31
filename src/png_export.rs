@@ -5,7 +5,7 @@ use anyhow::Context;
 
 use crate::frame::Frame;
 use crate::geometry::Geometry;
-use crate::image_render::{tone_map, ToneMapParams};
+use crate::image_render::{ToneMapParams, tone_map_image};
 use crate::viewport::OverlaySettings;
 
 /// Derive a PNG save filename from frame metadata.
@@ -25,11 +25,13 @@ pub fn derive_filename(frame: &Frame) -> String {
 }
 
 /// Tone-map `frame` and draw the enabled overlays onto the RGBA buffer.
-pub fn render_rgba(frame: &Frame, params: ToneMapParams, overlays: &OverlaySettings) -> Vec<u8> {
+fn render_frame(frame: &Frame, params: ToneMapParams, overlays: &OverlaySettings) -> egui::ColorImage {
     let w = frame.width;
     let h = frame.height;
 
-    let mut rgba = tone_map(&frame.pixels, frame.pixel_mask.as_deref(), w, h, params);
+    let mut image = tone_map_image(&frame.pixels, frame.pixel_mask.as_deref(), w, h, params);
+    // All pixels are opaque, so the texture bytes are already straight RGBA8.
+    let rgba = image.as_raw_mut();
 
     if overlays.show_beam_center {
         if let (Some(cx), Some(cy)) = (frame.metadata.beam_center_x, frame.metadata.beam_center_y) {
@@ -38,20 +40,20 @@ pub fn render_rgba(frame: &Frame, params: ToneMapParams, overlays: &OverlaySetti
             let cy = cy as f32;
             let sw = overlays.beam_center_stroke_width.max(1.0);
             let col = overlays.beam_center_color;
-            draw_line(&mut rgba, w, h, cx - arm, cy, cx + arm, cy, col, sw);
-            draw_line(&mut rgba, w, h, cx, cy - arm, cx, cy + arm, col, sw);
+            draw_line(rgba, w, h, cx - arm, cy, cx + arm, cy, col, sw);
+            draw_line(rgba, w, h, cx, cy - arm, cx, cy + arm, col, sw);
         }
     }
 
     if overlays.show_resolution_rings {
-        draw_resolution_rings(&mut rgba, w, h, frame, overlays);
+        draw_resolution_rings(rgba, w, h, frame, overlays);
     }
 
-    rgba
+    image
 }
 
 /// Output size for `percent` (clamped to 1..=100) of a `w` x `h` image; never below 1 px.
-fn scaled_size(w: u32, h: u32, percent: u32) -> (u32, u32) {
+pub(crate) fn scaled_size(w: u32, h: u32, percent: u32) -> (u32, u32) {
     let pct = percent.clamp(1, 100) as f64 / 100.0;
     (
         ((w as f64 * pct).round() as u32).max(1),
@@ -61,12 +63,14 @@ fn scaled_size(w: u32, h: u32, percent: u32) -> (u32, u32) {
 
 /// Shrink an RGBA buffer to `nw` x `nh` by averaging the source pixels covered
 /// by each output pixel (box filter).
-fn downscale_area(rgba: Vec<u8>, w: u32, h: u32, nw: u32, nh: u32) -> Vec<u8> {
+fn downscale_area(image: egui::ColorImage, nw: u32, nh: u32) -> egui::ColorImage {
+    let [w, h] = image.resolution();
+    let (nw, nh) = (nw as usize, nh as usize);
     if (nw, nh) == (w, h) {
-        return rgba;
+        return image;
     }
-    let (w, h, nw, nh) = (w as usize, h as usize, nw as usize, nh as usize);
-    let mut out = Vec::with_capacity(nw * nh * 4);
+    let rgba = image.as_raw();
+    let mut out = Vec::with_capacity(nw * nh);
     for oy in 0..nh {
         let y0 = oy * h / nh;
         let y1 = ((oy + 1) * h).div_ceil(nh).clamp(y0 + 1, h);
@@ -83,12 +87,11 @@ fn downscale_area(rgba: Vec<u8>, w: u32, h: u32, nw: u32, nh: u32) -> Vec<u8> {
                 }
             }
             let n = ((y1 - y0) * (x1 - x0)) as u32;
-            for c in sum {
-                out.push(((c + n / 2) / n) as u8);
-            }
+            let [r, g, b, a] = sum.map(|c| ((c + n / 2) / n) as u8);
+            out.push(egui::Color32::from_rgba_premultiplied(r, g, b, a));
         }
     }
-    out
+    egui::ColorImage::new([nw, nh], out)
 }
 
 /// A sub-rectangle of the frame in image pixels: `x0..x1` by `y0..y1`.
@@ -109,37 +112,7 @@ impl CropRect {
     }
 }
 
-/// Copy the `crop` region out of a `w`-pixel-wide RGBA buffer.
-fn crop_rgba(rgba: &[u8], w: u32, crop: CropRect) -> Vec<u8> {
-    let mut out = Vec::with_capacity((crop.width() * crop.height() * 4) as usize);
-    for y in crop.y0..crop.y1 {
-        let start = ((y * w + crop.x0) * 4) as usize;
-        out.extend_from_slice(&rgba[start..start + (crop.width() * 4) as usize]);
-    }
-    out
-}
-
-/// Render `frame` with overlays, optionally crop it to `crop`, then shrink to
-/// `percent` of the (cropped) size. Returns the RGBA buffer and its width/height.
-fn render_output(
-    frame: &Frame,
-    params: ToneMapParams,
-    overlays: &OverlaySettings,
-    crop: Option<CropRect>,
-    percent: u32,
-) -> (Vec<u8>, u32, u32) {
-    let full = CropRect { x0: 0, y0: 0, x1: frame.width, y1: frame.height };
-    let crop = crop.unwrap_or(full);
-    let mut rgba = render_rgba(frame, params, overlays);
-    if crop != full {
-        rgba = crop_rgba(&rgba, frame.width, crop);
-    }
-    let (w, h) = scaled_size(crop.width(), crop.height(), percent);
-    let rgba = downscale_area(rgba, crop.width(), crop.height(), w, h);
-    (rgba, w, h)
-}
-
-/// Render `frame` (see [`render_output`]) as an egui image, e.g. for the clipboard.
+/// Share the full-resolution render between the PNG and clipboard paths.
 pub fn render_color_image(
     frame: &Frame,
     params: ToneMapParams,
@@ -147,11 +120,15 @@ pub fn render_color_image(
     crop: Option<CropRect>,
     percent: u32,
 ) -> egui::ColorImage {
-    let (rgba, w, h) = render_output(frame, params, overlays, crop, percent);
-    egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba)
+    let mut image = render_frame(frame, params, overlays);
+    if let Some(c) = crop && (c.width(), c.height()) != (frame.width, frame.height) {
+        image = image.region_by_pixels([c.x0 as usize, c.y0 as usize], [c.width() as usize, c.height() as usize]);
+    }
+    let (w, h) = scaled_size(image.width() as u32, image.height() as u32, percent);
+    downscale_area(image, w, h)
 }
 
-/// Render `frame` with overlays (see [`render_output`]), then save as PNG with
+/// Render `frame` with overlays, then save as PNG with
 /// metadata tEXt chunks. Returns the full path of the written file.
 pub fn export_png(
     frame: &Frame,
@@ -161,7 +138,8 @@ pub fn export_png(
     crop: Option<CropRect>,
     percent: u32,
 ) -> anyhow::Result<PathBuf> {
-    let (rgba, w, h) = render_output(frame, params, overlays, crop, percent);
+    let image = render_color_image(frame, params, overlays, crop, percent);
+    let (w, h) = (image.width() as u32, image.height() as u32);
 
     // --- PNG metadata text chunks ---
     let meta = &frame.metadata;
@@ -210,11 +188,16 @@ pub fn export_png(
     let mut encoder = png::Encoder::new(buf, w, h);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
+    // Diffraction backgrounds contain many repeated colors. Keep those runs
+    // intact and avoid trying multiple prediction filters on every scanline.
+    encoder.set_filter(png::Filter::NoFilter);
+    encoder.set_deflate_compression(png::DeflateCompression::Level(2));
     for (key, value) in chunks {
         encoder.add_text_chunk(key, value)?;
     }
     let mut writer = encoder.write_header()?;
-    writer.write_image_data(&rgba)?;
+    writer.write_image_data(image.as_raw())?;
+    writer.finish()?;
 
     Ok(path)
 }
@@ -309,7 +292,8 @@ mod tests {
         for v in [0, 255, 255, 0] {
             img.extend_from_slice(&px(v));
         }
-        assert_eq!(downscale_area(img, 2, 2, 1, 1), vec![128, 128, 128, 255]);
+        let image = egui::ColorImage::from_rgba_unmultiplied([2, 2], &img);
+        assert_eq!(downscale_area(image, 1, 1).as_raw(), &[128, 128, 128, 255]);
     }
 
     #[test]
@@ -319,14 +303,15 @@ mod tests {
         for v in 0..6u8 {
             img.extend_from_slice(&[v, 0, 0, 255]);
         }
-        let out = crop_rgba(&img, 3, CropRect { x0: 1, y0: 0, x1: 3, y1: 2 });
-        let reds: Vec<u8> = out.chunks_exact(4).map(|p| p[0]).collect();
+        let image = egui::ColorImage::from_rgba_unmultiplied([3, 2], &img);
+        let out = image.region_by_pixels([1, 0], [2, 2]);
+        let reds: Vec<u8> = out.as_raw().chunks_exact(4).map(|p| p[0]).collect();
         assert_eq!(reds, vec![1, 2, 4, 5]);
     }
 
     #[test]
     fn downscale_same_size_is_identity() {
-        let img: Vec<u8> = (0..16).collect();
-        assert_eq!(downscale_area(img.clone(), 2, 2, 2, 2), img);
+        let image = egui::ColorImage::new([2, 2], (0..4).map(egui::Color32::from_gray).collect());
+        assert_eq!(downscale_area(image.clone(), 2, 2), image);
     }
 }

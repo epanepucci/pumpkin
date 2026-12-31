@@ -667,6 +667,12 @@ text chunks. By default the PNG uses full detector resolution. Use
 **File → Export settings…** to adjust the PNG and clipboard scales separately
 or to limit both to the visible part of the image.
 
+You can keep browsing while Pumpkin saves the frame and settings captured
+when you pressed **Ctrl+S**. A message shows progress, the saved path or an
+error. One more save can wait while a PNG is being written. If the queue is
+full, wait for a save to finish and try again. Pumpkin finishes pending saves
+before exiting.
+
 ## 12. Remote control
 
 Other programs can make Pumpkin open a file and frame by sending one JSON

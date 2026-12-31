@@ -11,7 +11,7 @@ clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 toml = "1.2.3"
 eframe = { version = "0.38.1", features = ["wgpu"] }
-egui = "0.38.1"
+egui = { version = "0.38.1", features = ["bytemuck"] }
 hdf5-metno = { version = "0.15.5", features = ["static", "zlib"] }
 ndarray = "0.17.2"
 rayon = "1.11.0"

@@ -165,7 +165,7 @@ impl ImageTexture {
 
 // --- Tone mapping ---
 
-/// Compute the rendered RGB for a single pixel value using the same mapping as `tone_map`.
+/// Compute the rendered RGB for a single pixel value using the same mapping as `tone_map_image`.
 pub(crate) fn pixel_to_rgb(value: u16, params: ToneMapParams) -> [u8; 3] {
     let ToneMapParams { vmin, vmax, gamma, saturation, colormap } = params;
     if value >= saturation {
@@ -219,21 +219,6 @@ pub(crate) fn tone_map_image(
     }
 
     ColorImage::new([w as usize, h as usize], out)
-}
-
-/// RGBA8 variant of `tone_map_image`, used for PNG export.
-pub(crate) fn tone_map(
-    pixels: &[u16],
-    pixel_mask: Option<&[u8]>,
-    w: u32,
-    h: u32,
-    params: ToneMapParams,
-) -> Vec<u8> {
-    tone_map_image(pixels, pixel_mask, w, h, params)
-        .pixels()
-        .iter()
-        .flat_map(|c| c.to_array())
-        .collect()
 }
 
 #[inline]

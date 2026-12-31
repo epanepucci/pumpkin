@@ -23,6 +23,7 @@ mod layout;
 mod menus;
 mod navigation;
 mod peaks;
+mod png_save;
 mod ruler;
 mod profile;
 mod theme;
@@ -175,6 +176,7 @@ pub struct PumpkinApp {
     show_tooltip: bool,
     /// Output size of "Save PNG" as a percentage of the frame size.
     save_scale: u32,
+    png_saves: png_save::Saves,
     /// Output size of "Copy image" as a percentage of the frame size.
     copy_scale: u32,
     /// Save/copy only the part of the image currently visible in the viewport.
@@ -352,6 +354,7 @@ impl PumpkinApp {
             dialog: None,
             show_tooltip: true,
             save_scale: 100,
+            png_saves: Default::default(),
             copy_scale: 50,
             visible_only: true,
             start_time: std::time::Instant::now(),
@@ -953,31 +956,6 @@ impl PumpkinApp {
             return Err("no part of the image is visible");
         }
         Ok(Some(crate::png_export::CropRect { x0, y0, x1, y1 }))
-    }
-
-    fn save_png(&self) {
-        let Some(ref frame) = self.frame else { return };
-        let crop = match self.output_crop(frame) {
-            Ok(c) => c,
-            Err(why) => {
-                eprintln!("PNG export skipped: {why}");
-                return;
-            }
-        };
-        let save_dir = std::env::var_os("HOME")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| std::path::PathBuf::from("."));
-        match crate::png_export::export_png(
-            frame,
-            self.tone_params(),
-            &self.overlays,
-            &save_dir,
-            crop,
-            self.save_scale,
-        ) {
-            Ok(path) => eprintln!("Saved PNG: {}", path.display()),
-            Err(e)   => eprintln!("PNG export failed: {e:#}"),
-        }
     }
 
     fn copy_image(&self, ctx: &egui::Context) {
@@ -1775,8 +1753,6 @@ impl eframe::App for PumpkinApp {
         }
 
         if !editing && ctx.input_mut(|i| i.consume_shortcut(&save_png_shortcut)) {
-            println!("saving PNG...");
-
             self.save_png();
         }
 
@@ -2034,6 +2010,7 @@ impl eframe::App for PumpkinApp {
             self.tour = None;
             ctx.request_repaint();
         }
+        self.png_saves.show(ctx);
         // egui clears focus on Escape before the next ui pass begins.
         self.text_edit_focused = Self::editing_text(ctx);
     }

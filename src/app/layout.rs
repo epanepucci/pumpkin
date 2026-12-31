@@ -1588,6 +1588,54 @@ mod tests {
     }
 
     #[test]
+    fn png_saves_keep_the_requested_frame_and_settings_through_shutdown() {
+        let dir = std::env::temp_dir().join(format!("pumpkin-png-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let mut app = test_app(&Context::default());
+        app.contrast.auto = false;
+        app.contrast.vmin = 0.;
+        app.contrast.vmax = 255.;
+        app.contrast.gamma_correction = 1.;
+        app.contrast.colormap = crate::image_render::Colormap::Standard;
+        app.overlays.show_beam_center = false;
+        app.visible_only = true;
+        app.view.offset = egui::vec2(2., 0.);
+        app.last_viewport_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(2., 2.));
+        app.save_scale = 50;
+        let bytes = crate::cbf_loader::tests::make_cbf(4, 2, &[0, 0, 10, 20, 0, 0, 30, 40]);
+        let mut frame = crate::cbf_loader::decode_cbf(&bytes).unwrap();
+        frame.metadata.name_pattern = Some("sample_master.h5".into());
+        frame.metadata.image_number = Some(1);
+        frame.metadata.beam_center_x = Some(3.);
+        app.display_frame(std::sync::Arc::new(frame.clone()));
+        app.save_png_to(dir.clone());
+
+        frame.metadata.image_number = Some(2);
+        frame.pixels.fill(180);
+        app.display_frame(std::sync::Arc::new(frame));
+        app.save_scale = 100;
+        app.visible_only = false;
+        app.save_png_to(dir.clone());
+        app.contrast.vmax = 10.;
+        drop(app);
+
+        for (n, size, gray, beam_x) in [(1, (1, 1), 25, "0.5000 px"), (2, (4, 2), 180, "3.0000 px")] {
+            let path = dir.join(format!("sample_{n:06}.png"));
+            let file = std::io::BufReader::new(std::fs::File::open(&path).unwrap());
+            let mut reader = png::Decoder::new(file).read_info().unwrap();
+            let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+            let info = reader.next_frame(&mut rgba).unwrap();
+            assert_eq!((info.width, info.height), size);
+            assert!(rgba.chunks_exact(4).all(|px| px == [gray, gray, gray, 255]));
+            let chunks = &reader.info().uncompressed_latin1_text;
+            assert!(chunks.iter().any(|c| c.keyword == "BeamCenterX" && c.text == beam_x));
+            assert!(chunks.iter().any(|c| c.keyword == "ImageNumber" && c.text == n.to_string()));
+            std::fs::remove_file(path).unwrap();
+        }
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
     fn peak_table_highlights_then_centers_the_pixel_at_two_hundred_percent() {
         let ctx = Context::default();
         let mut app = test_app(&ctx);
