@@ -76,7 +76,7 @@ impl Step {
             StatisticsAndTools => (
                 "Statistics and Tools",
                 "Ctrl+I",
-                "Check Ruler or Line Profile, then right-drag on the image. Ctrl+I toggles Integral Projection to plot row and column intensities.",
+                "Check Ruler or Line Profile, then right-drag on the image. Ctrl+I toggles Integral Projection. Double-click a Peak Finder row to center the spot at 200%.",
             ),
             Metadata => (
                 "Check the experiment",

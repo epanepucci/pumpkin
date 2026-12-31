@@ -53,7 +53,7 @@ is tight during monitoring, open **Menu** to reach the usual menus.
 
 * **Browser** opens the archive on the left when configured.
 * **Inspector** opens on the right. Expand **Statistics and Tools** for the
-  line profile, integral projection and ruler.
+  line profile, integral projection, ruler and peak finder.
   Both panels can be open at once. Drag their edges to resize.
 * The **timeline** below the image appears for multi-frame datasets and
   detector history.
@@ -452,6 +452,26 @@ image. Adjust the ruler's appearance and label offset in
 **Clear** to the right of **Ruler** removes them all. Turning **Ruler** off
 hides the lines on the image and keeps the distances in the list.
 Opening a different dataset clears the measurements.
+
+### Peak Finder
+
+Check **Inspector → Statistics and Tools → Peak Finder** to list the strongest
+local maxima in the current frame. The table starts with up to 200 peaks.
+Use **+** and **−** or type a limit in **Peaks** and press Enter. Click a row
+to highlight its pixel with a pink ring. Double-click to center it at **200%**
+zoom, including when the peak is outside the current view.
+
+**X** and **Y** are zero-based detector coordinates. **Counts** is the peak
+pixel value before contrast adjustment, without background subtraction or
+integration. The search uses the whole frame, regardless of pan and zoom.
+Masked pixels are ignored. Saturated pixels and their lower shoulders cannot
+be peaks. Each positive maximum must rise above its surrounding pixels,
+including diagonals. A connected flat top counts once. Equal counts are
+ordered by row and then column.
+
+The list can include noise and hot pixels. It does not identify Bragg reflections.
+Changing the frame or saturation threshold clears the selection and refreshes
+the open table. Pause a live detector view to inspect a single frame.
 
 ### Integral Projection
 

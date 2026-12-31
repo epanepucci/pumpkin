@@ -22,6 +22,7 @@ mod inspector;
 mod layout;
 mod menus;
 mod navigation;
+mod peaks;
 mod ruler;
 mod profile;
 mod theme;
@@ -150,6 +151,7 @@ pub struct PumpkinApp {
     file_saturation_value: Option<u16>,
 
     histogram: histogram::Histogram,
+    peak_finder: peaks::PeakFinder,
     /// Intensity profiles of the visible region, with what they were computed from.
     projections_cache: Option<(ProjectionsKey, crate::projections::Projections)>,
 
@@ -331,6 +333,7 @@ impl PumpkinApp {
             saturation_override_value: 32767,
             file_saturation_value: None,
             histogram: Default::default(),
+            peak_finder: Default::default(),
             projections_cache: None,
             show_goto_frame: false,
             goto_frame_input: "0".to_string(),
@@ -747,6 +750,7 @@ impl PumpkinApp {
         }
         self.frame = Some(frame);
         self.frame_generation += 1;
+        self.peak_finder.invalidate();
         self.profile_analysis = None;
     }
 
@@ -1233,7 +1237,8 @@ impl PumpkinApp {
 
         // Handle pan + zoom input.
         let view_changed = self.tour.is_none() && viewport::handle_input(&mut self.view, &response, Some(frame), self.zoom_speed, !contrast_drag && !brush_active);
-        if view_changed {
+        let peak_focused = !mask_open && self.tour.is_none() && self.focus_peak(available);
+        if view_changed || peak_focused {
             if self.connected {
                 self.last_interaction_time = Some(std::time::Instant::now());
             }
@@ -1547,6 +1552,9 @@ impl PumpkinApp {
 
         if preview.is_some() {
             return;
+        }
+        if !mask_open {
+            self.peak_finder.paint(&painter, view, available.min);
         }
         if measuring {
             self.ruler.paint(&painter, &self.view, frame);

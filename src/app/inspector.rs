@@ -112,6 +112,8 @@ impl PumpkinApp {
             self.right_drag.toggle(RightDrag::Ruler, active);
             self.ruler.style.color.to_opaque()
         });
+        ui.add_space(6.);
+        settings_group(ui, |ui| self.peak_finder.controls(ui, self.frame.as_ref()));
     }
 
     pub(super) fn adjust_contrast(&mut self, visible: bool) {
@@ -161,6 +163,7 @@ impl PumpkinApp {
             })
             .inner;
         if sat_changed {
+            self.peak_finder.invalidate();
             self.image_texture = crate::image_render::ImageTexture::default();
             let sat = self.effective_saturation();
             if let Some(ref mut frame) = self.frame {

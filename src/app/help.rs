@@ -79,6 +79,10 @@ fn general(ui: &mut egui::Ui) {
             "Open this section in the Inspector or Image menu for the ruler and intensity profiles. Distances appear below Ruler. Use × to remove one or Clear to remove all. Adjust plot settings in Tools > Preferences > Integral Projection.",
         ),
         (
+            "Peak Finder",
+            "Under Statistics and Tools, enable Peak Finder to list the strongest pixels at local maxima. Set the limit with Peaks (default 200). Click a row to highlight it or double-click to center it at 200% zoom.",
+        ),
+        (
             "Watch a live detector",
             "Use Detector > Connection to monitor incoming frames. Pause holds a frame. Go live returns to the latest image.",
         ),

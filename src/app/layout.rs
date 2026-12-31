@@ -1588,6 +1588,64 @@ mod tests {
     }
 
     #[test]
+    fn peak_table_highlights_then_centers_the_pixel_at_two_hundred_percent() {
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        let mut pixels = vec![0; 128 * 128];
+        pixels[21 * 128 + 37] = 1234;
+        pixels[64 * 128 + 64] = 456;
+        let bytes = crate::cbf_loader::tests::make_cbf(128, 128, &pixels);
+        let frame = std::sync::Arc::new(crate::cbf_loader::decode_cbf(&bytes).unwrap());
+        app.on_new_frame(frame.clone());
+        let run = |app: &mut PumpkinApp, events| {
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900., 650.)));
+            crate::run_test_ui(&ctx, egui::RawInput { screen_rect, events, ..Default::default() }, |root| {
+                egui::Panel::right("peak_test").exact_size(235.).show(root, |ui| app.statistics_and_tools(ui));
+                egui::CentralPanel::default().show(root, |ui| app.show_viewport(&ctx, ui, None));
+            })
+        };
+        let click = |app: &mut PumpkinApp, pos| {
+            run(app, vec![egui::Event::PointerMoved(pos), press(pos, true)]);
+            run(app, vec![press(pos, false)]);
+            run(app, vec![])
+        };
+        let highlight = |out: &egui::FullOutput| {
+            out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Circle(c) if c.stroke.color == egui::Color32::from_rgb(255, 112, 192) => Some(c.center),
+                _ => None,
+            })
+        };
+        run(&mut app, vec![]);
+        let pos = text_center(&run(&mut app, vec![]), "Peak Finder");
+        let mut output = click(&mut app, pos);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Counts")) {
+            assert!(std::time::Instant::now() < deadline);
+            output = run(&mut app, vec![]);
+        }
+        text_center(&output, "200");
+        output = click(&mut app, text_center(&output, "+"));
+        text_center(&output, "201");
+        assert!(text_center(&output, "1234").y < text_center(&output, "456").y);
+        // Separate the spinner click from the double-click gesture.
+        for _ in 0..20 {
+            run(&mut app, vec![]);
+        }
+        let row = text_center(&output, "1234");
+        let peak = egui::pos2(37.5, 21.5);
+        let initial = app.view.image_to_screen(peak, app.last_viewport_rect.min);
+        output = click(&mut app, row);
+        assert_eq!(highlight(&output), Some(initial));
+        assert_eq!(app.view.zoom, 1.);
+        output = click(&mut app, row);
+        assert_eq!(app.view.zoom, 2.);
+        assert_eq!(app.view.image_to_screen(peak, app.last_viewport_rect.min), app.last_viewport_rect.center());
+        assert_eq!(highlight(&output), Some(app.last_viewport_rect.center()));
+        app.display_frame(frame);
+        assert_eq!(highlight(&run(&mut app, vec![])), None);
+    }
+
+    #[test]
     fn projection_preferences_do_not_toggle_the_plots() {
         let ctx = Context::default();
         ctx.global_style_mut(|style| style.animation_time = 0.);
