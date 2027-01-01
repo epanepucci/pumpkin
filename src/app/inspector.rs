@@ -89,6 +89,15 @@ impl PumpkinApp {
         let header = ui.collapsing("Statistics and Tools", |ui| self.statistics_and_tools(ui));
         self.spotlight(Step::StatisticsAndTools, ui, header.header_response.rect);
         self.metadata_section(ui);
+        if let Some(path) = &self.catalogue.current && self.mask_return_view.is_none() {
+            let expand = self.catalogue.journal.take_auto_expand();
+            egui::CollapsingHeader::new("Notes and labels").id_salt(path).open(expand).show(ui, |ui| {
+                self.catalogue.journal.sidebar_summary(ui, path);
+                if ui.button("Edit notes and labels…").clicked() {
+                    crate::catalogue::editor::request(ui.ctx(), path.clone());
+                }
+            });
+        }
     }
 
     pub(super) fn statistics_and_tools(&mut self, ui: &mut Ui) {

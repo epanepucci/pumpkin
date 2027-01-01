@@ -176,6 +176,18 @@ resolution = 3.669
 
 ## Data Browser
 
+**File → Search datasets** (`/` outside text fields or Ctrl+Shift+F) searches a local SQLite catalogue of
+opened files and configured archives. Try `lysozyme exposure:<5ms since 10 weeks`.
+Right-click a result to edit notes and labels. Use **Saved** for frequently used
+searches. These features also work without a Browser pattern.
+See [dataset search](MANUAL.md#searching-datasets) for filters, discovery and backups.
+
+On Linux the default working directory is `/var/tmp/pumpkin-<uid>/`.
+Set `PUMPKIN_CACHE_DIR` to override it with a private, per-user directory on
+a **local** filesystem. All instances on the console should use the same
+directory. SQLite is bundled. Give consoles distinct hostnames so their
+snapshots in `~/.local/share/pumpkin/catalogues/` have distinct names.
+
 The left Browser panel provides a hierarchical file browser for navigating beamline proposal archives. It discovers proposals by running `id -nG` and matching OS group names, then lazily loads the directory tree as the user expands nodes.
 
 The browser layout is set with a one-line `[browser]` pattern. The older `[data_browser]` section is deprecated (see the end of this section); if both are present, `[browser]` is used.

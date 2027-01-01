@@ -281,6 +281,98 @@ remembered between sessions. The limit can be changed with
 with **Tools → Preferences → General → Recent scans kept** (lowering it drops
 the oldest entries; the dialog setting is not written back to the config file).
 
+### Searching datasets
+
+Press **/** outside a text field, press **Ctrl+Shift+F**, choose **File → Search datasets**, or use **Search
+datasets…** in the Browser. **Search tips** opens alongside the search window
+with examples. On narrow screens the tips appear below the filename field.
+Use **Tips** to hide or show them. They reopen the next time you open Search.
+
+Search works without a configured Browser. Opening
+an HDF5 or CBF file adds its dataset to the catalogue. Live detector frames
+stay separate. A linked HDF5 data file is listed under its master filename.
+A numbered CBF series is listed under the lowest available filename.
+
+Start with a few words in **Search**. Each word must match somewhere in
+the dataset path, detector, sample, proposal, beamline, notes or labels.
+Text matching ignores case. Use double quotes for a phrase or a literal
+word such as `"yesterday"`. Prefix a word or label with `-` to exclude it.
+Choose a suggestion with the arrow keys and Tab or Enter. Escape dismisses
+suggestions. Click a condition below the bar to remove it.
+
+| Example | Matches |
+|---|---|
+| `lysozyme jungfrau` | Both words, even in different fields |
+| `filename:lyso exposure:<5ms images:>1000` | Short exposures with more than 1,000 images |
+| `energy:12.67keV distance:150..200mm` | Approximate energy and an inclusive distance range |
+| `kappa:0 phi:>45 beamx:2100..2200` | First-frame angles and horizontal beam centre |
+| `tag:"good diffraction" -tag:processed` | A specific label without another label |
+| `note:"ice ring" is:starred` | Bookmarked datasets with matching notes |
+| `has:notes since 10 weeks` | Datasets with notes from acquisitions in the past ten weeks |
+| `has:labels` | Datasets with at least one label |
+| `has:labels -has:notes` | Labelled datasets without notes |
+| `after:10monthsago before:2monthsago` | A moving date interval |
+| `on:2026` | All of 2026. A bare number such as `2026` searches text. |
+
+Use **Filters** to choose fields, comparison operators and units. The bar
+updates as you change the controls. Other filters include `path:`, `detector:`,
+`sample:`, `proposal:`, `beamline:`, `format:cbf`, `is:opened`, `pertrigger:`,
+`triggers:`, `written:`, `photon:`, `beamy:`, `omega:` and `step:`.
+Without units, use milliseconds, keV, mm, pixels or degrees. You can also
+enter seconds, microseconds, eV, cm or metres in the appropriate fields.
+
+- **Acquired** uses the collection time. **Modified** uses file timestamps.
+  Pick a date using **Calendar**, type a date such as `19 Sep 2026`, or try
+  `10 months ago`, `last week`, `since 10 weeks` or `September 2026`.
+  Check the resolved local dates below the search bar. **Between** includes
+  both days. **Before** excludes its boundary. **Last week** is the previous
+  Monday through Sunday. **Last 7 days** is a rolling 168 hours.
+  Months and years follow the calendar. Unknown dates do not match a date filter.
+- **Saved** stores a named search. Relative dates are reevaluated when used.
+  The Browser also lists saved searches and labels when available.
+- **+ Add condition** combines numeric filters. **Between** includes both
+  limits. **Within** takes a value and tolerance. For example, 10 ± 0.01 ms
+  includes 9.9999 ms. Press Enter or move focus to apply a number.
+- **Total images** uses the declared HDF5 count (images per trigger times
+  triggers when available) or the number of CBF files excluding gaps.
+  **Written** uses the separate written count when supplied. Exposure uses
+  count time. CBF metadata represents the first available image.
+- **Energy** can come from the incident energy, wavelength or detector setting.
+  **Detector setting** requires a reported photon energy. Beam centres use
+  detector pixels, distance uses mm and angles use the first frame in degrees
+  without wrapping. Missing values do not match numeric filters.
+
+Results appear in pages of 50. Hover for the full path and geometry, click a
+star to bookmark, or click a result to open the original file. Cached results
+can include files that are offline or have moved.
+
+Pumpkin discovers configured datasets in the background. The first scan can
+take time. Completed records are reused across launches. Discovery revisits
+folders about once a minute and can wait 15 minutes between checks of unchanged
+dataset folders. Reopen a Browser leaf to see its latest listing.
+**Refresh** requests a full background reread of configured folders. It can
+be expensive. Reopen a file outside those folders to update its metadata.
+
+### Dataset notes and labels
+
+Right-click a result or a Browser dataset and choose **Notes and labels…**.
+The Inspector expands **Notes and labels** automatically when you open a dataset
+with a note or label. You can collapse it again while browsing frames. Enter a label
+and press Enter, or choose an existing label. After Enter the field stays focused so you can type the next label. The sidebars show labels in orange, separated by commas, with the note below them in the Inspector. Click a label in the editor to remove it from
+that dataset. Right-click it to set its colour across the account.
+
+Notes save automatically after a short pause or when the editor closes.
+**Revision history** lets you copy an earlier version into the editor.
+If two consoles edit the same note, review the other version, edit the text
+to keep, then select **Use editor text as merged note**. Both earlier versions
+remain in history.
+
+Annotations belong to the master path or CBF series prefix in its folder.
+Moving or renaming a dataset can break the association. Reusing the same
+path can bring back old notes. Pumpkin leaves the experimental files untouched.
+Everyone sharing the same account and home directory can see the annotations,
+including their revision history.
+
 ### Live from the detector
 
 See [Live monitoring](#6-live-monitoring).
@@ -718,7 +810,7 @@ change; a new detector series ends the hold.
 
 ## 13. Files Pumpkin keeps
 
-All in `~/.config/pumpkin/`:
+The following settings and history live in `~/.config/pumpkin/`.
 
 | File | Content |
 |---|---|
@@ -730,6 +822,29 @@ All in `~/.config/pumpkin/`:
 You can delete any of these except `config.toml` to reset that item; Pumpkin
 recreates them.
 
+### Dataset catalogue
+
+On Linux the working catalogue lives in `/var/tmp/pumpkin-<uid>/`. The
+`PUMPKIN_CACHE_DIR` override must point to a private local directory (Unix
+permissions 0700). Other platforms use a per-user temporary directory by default.
+Instances on one console share a database and elect one background scanner.
+The catalogue contains paths, names and metadata. It stores no image pixels.
+
+Pumpkin saves changed catalogues as per-console snapshots under
+`~/.local/share/pumpkin/catalogues/` after initial discovery, approximately
+every 30 minutes and when the last instance exits normally. With a shared
+home directory, a new console can start from the newest valid snapshot and
+merge missing records from the others. The shared directory must be writable
+for backups. An unavailable archive does not erase previously indexed data.
+
+Notes, labels and saved searches have a separate local `annotations.sqlite3`.
+Pumpkin publishes individual revisions under
+`~/.local/share/pumpkin/annotations/<console>/` and checks for edits from
+other consoles about every 15 seconds. If synchronization is pending, keep
+the local database until the edits are published. Preserve the shared
+revision files when clearing the catalogue. Earlier revisions remain there
+even when notes or labels are cleared.
+
 ## 14. Keyboard and mouse reference
 
 ### Keyboard
@@ -737,6 +852,7 @@ recreates them.
 | Key | Action |
 |---|---|
 | **Ctrl+O** | Open an HDF5 master, data file or CBF file |
+| **/** or **Ctrl+Shift+F** | Search indexed datasets. **/** types normally in text fields. |
 | **Ctrl+G** | Go to a frame number or angle |
 | **Ctrl+S** | Save the current view as PNG |
 | **Ctrl+C** | Copy the rendered image to the clipboard |

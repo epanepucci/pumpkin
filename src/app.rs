@@ -196,6 +196,7 @@ pub struct PumpkinApp {
 
     file_dialog: FileDialog,
 
+    catalogue: crate::catalogue::Catalogue,
     data_browser: Option<crate::data_browser::DataBrowser>,
 
     /// False when no DCU URL was configured (config file or --dcu-url): the
@@ -373,6 +374,7 @@ impl PumpkinApp {
                 .add_file_filter_extensions("HDF5 master or data", vec!["h5"])
                 .add_file_filter_extensions("CBF image", vec!["cbf"])
                 .default_file_filter("HDF5 or CBF"),
+            catalogue: crate::catalogue::Catalogue::new(data_browser_cfg.clone()),
             data_browser: data_browser_cfg.map(crate::data_browser::DataBrowser::new),
             eiger_tools_enabled,
             tools_lock: crate::tools_lock::ToolsLock::new(tools_password_hash),
@@ -488,7 +490,10 @@ impl PumpkinApp {
     fn load_hdf5_selection(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
         let (master, series, index) = Hdf5Series::open_selection(path)?;
         let first = series.load_frame(index)?;
+        self.catalogue.record(&master, Some(series.summary.clone()), 0);
         self.set_series(Some(FileSeries::Hdf5(master.clone(), series.total_frames)), index);
+        self.catalogue.journal.dataset_opened(&master);
+        self.catalogue.current = Some(master.clone());
         self.rotation = series.rotation();
         self.on_new_frame(Arc::new(first));
         self.dozor_data = crate::dozor::find_dozor_json(&master)
@@ -503,6 +508,7 @@ impl PumpkinApp {
     }
 
     fn set_series(&mut self, source: Option<FileSeries>, index: usize) {
+        self.catalogue.current = None;
         self.cleaner = None;
         self.ruler.clear();
         self.shortcut_result = None;
@@ -530,13 +536,17 @@ impl PumpkinApp {
     pub fn load_cbf_file(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
         let frame = if let Some((series, index)) = crate::cbf_loader::CbfSeries::discover(path) {
             let frame = series.load(index)?;
+            self.catalogue.record(&series.files[0].1, None, series.files.len() as u64);
             self.set_series(Some(FileSeries::Cbf(Arc::new(series))), index);
             frame
         } else {
             let frame = crate::cbf_loader::load_cbf(path)?;
+            self.catalogue.record(path, None, 1);
             self.set_series(None, 0);
             frame
         };
+        self.catalogue.journal.dataset_opened(path);
+        self.catalogue.current = Some(path.to_owned());
         self.on_new_frame(Arc::new(frame));
         Ok(())
     }
@@ -993,7 +1003,8 @@ impl PumpkinApp {
     }
 
     fn dialog_open(&self, ctx: &Context) -> bool {
-        self.show_goto_frame || self.dialog.is_some() || self.help_tab.is_some()
+        self.catalogue.open || self.catalogue.journal.editing()
+            || self.show_goto_frame || self.dialog.is_some() || self.help_tab.is_some()
             || matches!(self.file_dialog.state(), egui_file_dialog::DialogState::Open)
             || egui::Popup::is_any_open(ctx)
     }
@@ -1786,6 +1797,25 @@ impl eframe::App for PumpkinApp {
             self.open_frame_dialog();
         }
 
+        let slash_search = !editing && !self.text_edit_focused && !Self::editing_text(ctx)
+            && ctx.input_mut(|i| {
+                let Some(key) = i.events.iter().position(|e| matches!(e,
+                    egui::Event::Key { key: Key::Slash, pressed: true, repeat: false, modifiers, .. }
+                        if modifiers.is_none()
+                )) else { return false };
+                i.events.remove(key);
+                // The same keystroke also delivers text to the newly focused search field.
+                if let Some(index) = i.events.iter().position(|e| matches!(e, egui::Event::Text(s) if s == "/")) {
+                    i.events.remove(index);
+                }
+                true
+            });
+        if slash_search || (!editing && (!ctx.egui_wants_keyboard_input()
+            || ctx.memory(|m| m.has_focus(egui::Id::unique("catalogue search"))))
+            && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::F)))
+        {
+            self.catalogue.open_search();
+        }
         if !editing && ctx.input_mut(|i| i.consume_shortcut(&open_file_shortcut)) {
             self.open_file_dialog();
         }
@@ -2033,7 +2063,12 @@ impl eframe::App for PumpkinApp {
         }
 
         let (browser_file, status) = self.show_layout(root);
-        if let Some(path) = browser_file {
+        let search_file = if editing { None } else {
+            let (marks, selected) = self.data_browser.as_mut()
+                .map(|db| (Some(&mut db.bookmarks), db.selected.as_deref())).unwrap_or_default();
+            self.catalogue.show(ctx, marks, selected)
+        };
+        if let Some(path) = browser_file.or(search_file) {
             self.disconnect();
             if let Some(parent) = path.parent() {
                 self.last_location = Some(parent.to_path_buf());

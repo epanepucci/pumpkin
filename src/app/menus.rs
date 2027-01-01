@@ -98,6 +98,9 @@ impl PumpkinApp {
             if item(ui, "Open…", "Ctrl+O", true) {
                 self.open_file_dialog();
             }
+            if item(ui, "Search datasets…", "/ or Ctrl+Shift+F", self.mask_return_view.is_none()) {
+                self.catalogue.open_search();
+            }
             if item(ui, "Save PNG", "Ctrl+S", image) {
                 self.save_png();
             }

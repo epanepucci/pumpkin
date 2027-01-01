@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
-use hdf5_metno as hdf5;
+use crate::catalogue::{self, db};
 
 use crate::bookmarks::Bookmarks;
 use crate::browse_pattern::glob_match;
@@ -60,7 +60,7 @@ fn cache_is_fresh(cache: &ProposalCache) -> bool {
 }
 
 /// Blocking: runs `id -nG`, extracts proposal IDs from matching group names.
-fn fetch_proposals_from_os(source: &ProposalSource) -> Vec<String> {
+pub(crate) fn fetch_proposals_from_os(source: &ProposalSource) -> Vec<String> {
     let Ok(out) = std::process::Command::new("id").arg("-nG").output() else {
         return vec![];
     };
@@ -129,8 +129,8 @@ fn list_subdirs(path: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 /// Recursively collect files whose names match one of `globs`, up to `depth` levels down.
-fn find_master_files(dir: &Path, depth: usize, globs: &[String], out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+fn find_master_files(dir: &Path, depth: usize, globs: &[String], out: &mut Vec<PathBuf>) -> Result<(), String> {
+    let entries = std::fs::read_dir(dir).map_err(|e| e.to_string())?;
     for entry in entries.filter_map(|e| e.ok()) {
         let path = entry.path();
         let Ok(ft) = entry.file_type() else { continue };
@@ -146,9 +146,10 @@ fn find_master_files(dir: &Path, depth: usize, globs: &[String], out: &mut Vec<P
                 out.push(path);
             }
         } else if ft.is_dir() && depth > 0 {
-            find_master_files(&path, depth - 1, globs, out);
+            let _ = find_master_files(&path, depth - 1, globs, out);
         }
     }
+    Ok(())
 }
 
 // ─── Dataset metadata ─────────────────────────────────────────────────────────
@@ -161,31 +162,11 @@ pub struct DatasetMeta {
     pub exp_ms:   Option<f64>,
 }
 
-fn read_meta(path: &Path) -> DatasetMeta {
-    let Ok(f) = hdf5::File::open(path) else { return DatasetMeta::default() };
-
-    let ntrigger = rd_u64(&f, "/entry/instrument/detector/detectorSpecific/ntrigger");
-    let nimages  = rd_u64(&f, "/entry/instrument/detector/detectorSpecific/nimages");
-    let count_t  = rd_f64(&f, "/entry/instrument/detector/count_time");
-    let total    = ntrigger.zip(nimages).map(|(t, n)| t * n).or(nimages);
-
-    DatasetMeta { ntrigger, nimages, total, exp_ms: count_t.map(|t| t * 1e3) }
-}
-
-fn rd_u64(f: &hdf5::File, path: &str) -> Option<u64> {
-    let ds = f.dataset(path).ok()?;
-    if let Ok(v) = ds.read_scalar::<u64>() { return Some(v); }
-    if let Ok(v) = ds.read_scalar::<u32>() { return Some(v as u64); }
-    if let Ok(v) = ds.read_scalar::<i64>() { return Some(v.max(0) as u64); }
-    if let Ok(v) = ds.read_scalar::<i32>() { return Some(v.max(0) as u64); }
-    None
-}
-
-fn rd_f64(f: &hdf5::File, path: &str) -> Option<f64> {
-    let ds = f.dataset(path).ok()?;
-    if let Ok(v) = ds.read_scalar::<f64>() { return Some(v); }
-    if let Ok(v) = ds.read_scalar::<f32>() { return Some(v as f64); }
-    None
+fn read_meta(cache: Option<&rusqlite::Connection>, path: &Path) -> DatasetMeta {
+    if let Some(meta) = cache.and_then(|c| db::cached(c, path, None)) { return meta; }
+    let Some(s) = db::extract(path, None) else { return DatasetMeta::default() };
+    DatasetMeta { ntrigger: s.frame.ntrigger, nimages: s.frame.nimages, total: s.total(),
+        exp_ms: s.frame.exposure_time.map(|v| v * 1000.) }
 }
 
 // ─── Background loaders ───────────────────────────────────────────────────────
@@ -211,13 +192,18 @@ fn kind_at(level: usize, cfg: &DataBrowserConfig) -> ChildKind {
 /// Folders of `cfg.levels[level]` under every one of `paths`, merged by name: a
 /// folder found under several paths is one node holding all of them.
 fn bg_load_level(paths: Vec<PathBuf>, cfg: DataBrowserConfig, level: usize) -> Result<Vec<TreeNode>, String> {
+    let cache = catalogue::browser_connection();
+    load_level(paths, cfg, level, cache.as_ref(), false)
+}
+
+fn load_level(paths: Vec<PathBuf>, cfg: DataBrowserConfig, level: usize, cache: Option<&rusqlite::Connection>, scan: bool) -> Result<Vec<TreeNode>, String> {
     let level_cfg = &cfg.levels[level];
     let mut by_name: std::collections::BTreeMap<String, Vec<PathBuf>> = Default::default();
     let mut errors = Vec::new();
     let mut listed = 0;
     for parent in &paths {
         let search_root = if level_cfg.subdir.is_empty() { parent.clone() } else { parent.join(&level_cfg.subdir) };
-        match list_subdirs(&search_root) {
+        match db::listing(cache, &format!("dirs:{search_root:?}"), scan, || list_subdirs(&search_root)) {
             Ok(dirs) => {
                 listed += 1;
                 for d in dirs {
@@ -259,13 +245,21 @@ fn bg_load_proposals(paths: Vec<PathBuf>, mut numbers: Vec<String>, cfg: DataBro
         .collect())
 }
 
-/// Scan files up to `cfg.search_depth` folders below any of `paths`, by name.
-fn bg_load_datasets(paths: Vec<PathBuf>, cfg: DatasetConfig) -> Result<DatasetList, String> {
+fn leaf_key(root: &Path, cfg: &DatasetConfig, globs: &[String]) -> String {
+    format!("files:{root:?}:{}:{globs:?}", cfg.search_depth)
+}
+
+fn dataset_nodes(paths: &[PathBuf], cfg: &DatasetConfig, cache: Option<&rusqlite::Connection>, scan: bool) -> Vec<DatasetNode> {
     let globs = cfg.globs();
     let mut masters = Vec::new();
-    for leaf in &paths {
+    for leaf in paths {
         let search_root = if cfg.subdir.is_empty() { leaf.clone() } else { leaf.join(&cfg.subdir) };
-        find_master_files(&search_root, cfg.search_depth, &globs, &mut masters);
+        let key = leaf_key(&search_root, cfg, &globs);
+        if let Ok(files) = db::listing(cache, &key, scan, || {
+            let mut files = Vec::new();
+            find_master_files(&search_root, cfg.search_depth, &globs, &mut files)?;
+            Ok(files)
+        }) { masters.extend(files); }
     }
     masters.sort_unstable();
     masters.dedup();
@@ -273,7 +267,7 @@ fn bg_load_datasets(paths: Vec<PathBuf>, cfg: DatasetConfig) -> Result<DatasetLi
     // Group only within a directory. Keep a real file for opening and bookmarking.
     let mut groups = std::collections::HashMap::new();
     let mut nodes = Vec::new();
-    let mut meta_paths = Vec::new();
+
     for path in &masters {
         if let Some((prefix, number)) = numbered_stem(path) {
             let (first, count) = groups.entry((path.parent(), prefix)).or_insert(((number, path), 0u64));
@@ -286,7 +280,6 @@ fn bg_load_datasets(paths: Vec<PathBuf>, cfg: DatasetConfig) -> Result<DatasetLi
         let meta = if is_cbf_path(path) {
             Some(DatasetMeta::default())
         } else {
-            meta_paths.push(path.clone());
             None
         };
         nodes.push(DatasetNode { name, path: path.clone(), meta });
@@ -302,12 +295,69 @@ fn bg_load_datasets(paths: Vec<PathBuf>, cfg: DatasetConfig) -> Result<DatasetLi
     }
     nodes.sort_by(|a, b| a.path.file_name().cmp(&b.path.file_name()).then_with(|| a.path.cmp(&b.path)));
 
+    nodes
+}
+
+/// Reuse the configured hierarchy, date filters, globs and numeric CBF grouping.
+pub(crate) fn discover(
+    cfg: &DataBrowserConfig,
+    db: &rusqlite::Connection,
+    mut visit: impl FnMut(&Path, Option<u64>, &str, &str) -> Option<bool>,
+    stop: impl Fn() -> bool,
+) {
+    if cfg.error.is_some() { return; }
+    let groups = if cfg.folders_only { vec![String::new()] } else { fetch_proposals_from_os(&cfg.proposal_source) };
+    for (line, root) in cfg.proposal_source.roots() {
+        for group in groups.iter().rev() {
+            let mut stack = vec![(0, vec![root.join(group)])];
+            while let Some((level, paths)) = stack.pop() {
+                if stop() { return; }
+                if level < cfg.levels.len() {
+                    if let Ok(nodes) = load_level(paths, cfg.clone(), level, Some(db), true) {
+                        stack.extend(nodes.into_iter().rev().map(|n| (level + 1, n.paths)));
+                    }
+                } else {
+                    let nodes = dataset_nodes(&paths, &cfg.datasets, Some(db), true);
+                    if nodes.is_empty() { continue; }
+                    let mut complete = true;
+                    for node in nodes {
+                        let count = node.meta.map(|m| m.nimages.unwrap_or(1));
+                        let Some(ready) = visit(&node.path, count, group, &line) else { return };
+                        complete &= ready;
+                    }
+                    if complete {
+                        for path in paths {
+                            let ds = &cfg.datasets;
+                            let root = if ds.subdir.is_empty() { path } else { path.join(&ds.subdir) };
+                            let key = leaf_key(&root, ds, &ds.globs());
+                            let _ = db.execute("INSERT OR IGNORE INTO visited VALUES(?)", [key]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Scan files up to `cfg.search_depth` folders below any of `paths`, by name.
+fn bg_load_datasets(paths: Vec<PathBuf>, cfg: DatasetConfig) -> Result<DatasetList, String> {
+    let cache = catalogue::browser_connection();
+    let mut nodes = dataset_nodes(&paths, &cfg, cache.as_ref(), false);
+    if let Some(db) = &cache {
+        for node in &mut nodes {
+            let count = node.meta.as_ref().and_then(|m| m.nimages);
+            if let Some(meta) = db::cached(db, &node.path, count) {
+                node.meta = Some(meta);
+            }
+        }
+    }
+    let meta_paths: Vec<_> = nodes.iter().filter(|n| n.meta.is_none()).map(|n| n.path.clone()).collect();
     let pending_meta = meta_paths.len();
     let (tx, rx) = mpsc::channel();
     if pending_meta > 0 {
         std::thread::spawn(move || {
             for path in meta_paths {
-                let meta = read_meta(&path);
+                let meta = read_meta(cache.as_ref(), &path);
                 if tx.send((path, meta)).is_err() {
                     break;
                 }
@@ -487,6 +537,10 @@ impl TreeNode {
         if tree_row(ui, self.open, &self.name) {
             self.open = !self.open;
             if self.open {
+                // Reopening a leaf picks up the scanner's most recent snapshot.
+                if let NodeChildren::Datasets(a) = &mut self.children && !a.is_loading() {
+                    *a = Async::Idle;
+                }
                 self.trigger_load(cfg);
             }
         }
@@ -502,7 +556,7 @@ impl TreeNode {
         let label = self.child_label(cfg);
         let hint = if label.is_empty() { "Filter…".to_string() } else { format!("Filter {label}…") };
         filter_bar(ui, &mut self.child_filter, &hint);
-        let filter = self.child_filter.to_lowercase();
+        let filter = db::fold(&self.child_filter);
 
         let mut action = None;
         match &mut self.children {
@@ -548,7 +602,7 @@ impl TreeNode {
 // ─── UI helpers ───────────────────────────────────────────────────────────────
 
 fn filter_matches(label: &str, filter: &str) -> bool {
-    filter.is_empty() || label.to_lowercase().contains(filter)
+    filter.is_empty() || db::fold(label).contains(filter)
 }
 
 fn filter_bar(ui: &mut egui::Ui, value: &mut String, hint: &str) {
@@ -618,7 +672,7 @@ fn highlight(ui: &egui::Ui, background: egui::layers::ShapeIdx, response: &egui:
     }
 }
 
-fn scan_row(
+pub(crate) fn scan_row(
     ui: &mut egui::Ui,
     path: &str,
     bookmarks: &mut Bookmarks,
@@ -661,6 +715,18 @@ fn scan_row(
             row.response
         };
         // Include the gap between the star and filename without merging their clicks.
+        if enabled {
+            response.context_menu(|ui| {
+                if ui.button("Notes and labels…").clicked() {
+                    catalogue::editor::request(ui.ctx(), PathBuf::from(path));
+                    ui.close();
+                }
+                if ui.button("Copy path").clicked() {
+                    ui.ctx().copy_text(path.to_owned());
+                    ui.close();
+                }
+            });
+        }
         let bounds = star.rect.union(response.rect);
         let hover = ui.interact(bounds, star.id.with("scan_hover"), egui::Sense::hover());
         highlight(ui, background, &hover.union(star).union(response.clone()), selected);
@@ -709,7 +775,7 @@ pub struct DataBrowser {
     cfg: DataBrowserConfig,
     /// Master files seen while monitoring the detector, newest first.
     recent: RecentMonitored,
-    bookmarks: Bookmarks,
+    pub(crate) bookmarks: Bookmarks,
     /// Cached "does this file exist" answers, so the list doesn't stat network
     /// storage on every repaint.
     exists_cache: std::collections::HashMap<String, (std::time::Instant, bool)>,

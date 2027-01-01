@@ -24,10 +24,11 @@ pub struct Hdf5Series {
     pixel_mask: Option<Arc<[u8]>>,
     pixel_mask_shape: Option<(u32, u32)>,
     /// Metadata that is the same for every frame in the series.
+    pub summary: crate::catalogue::Summary,
     pub series_metadata: FrameMetadata,
 }
 
-fn master_for_data(path: &Path) -> Option<PathBuf> {
+pub(crate) fn master_for_data(path: &Path) -> Option<PathBuf> {
     let name = path.file_name()?.to_str()?.strip_suffix(".h5")?;
     let (prefix, number) = name.rsplit_once("_data_")?;
     if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
@@ -105,56 +106,14 @@ impl Hdf5Series {
         let master = hdf5::File::open(master_path)
             .with_context(|| format!("Cannot open master file: {}", master_path.display()))?;
 
-        // --- Metadata ---
-        let beam_center_x = read_scalar_f64(&master, "/entry/instrument/detector/beam_center_x").ok();
-        let beam_center_y = read_scalar_f64(&master, "/entry/instrument/detector/beam_center_y").ok();
-        let detector_distance = read_scalar_f64(&master, "/entry/instrument/detector/detector_distance").ok();
-        let wavelength = read_scalar_f64(&master, "/entry/instrument/beam/incident_wavelength").ok();
-        let incident_energy = read_energy_ev(&master, "/entry/instrument/beam/incident_energy").or_else(|| {
-            // A detector setting is less authoritative than a measured beam wavelength.
-            if wavelength.is_some_and(|w| w.is_finite() && w > 0.0) {
-                return None;
-            }
-            read_energy_ev(&master, "/entry/instrument/detector/detectorSpecific/photon_energy")
-        });
-        let detector_model = read_string_dataset(&master, "/entry/instrument/detector/description");
-        let pixel_size_x = read_scalar_f64(&master, "/entry/instrument/detector/x_pixel_size").ok();
-        let pixel_size_y = read_scalar_f64(&master, "/entry/instrument/detector/y_pixel_size").ok();
-        let exposure_time = read_scalar_f64(&master, "/entry/instrument/detector/count_time").ok();
-
-        // --- Total frames: ntrigger * nimages ---
-        let nimages = master
-            .dataset("/entry/instrument/detector/detectorSpecific/nimages")
-            .ok()
-            .and_then(|ds| ds.read_scalar::<u64>().ok())
-            .unwrap_or(0);
-        let ntrigger = master
-            .dataset("/entry/instrument/detector/detectorSpecific/ntrigger")
-            .ok()
-            .and_then(|ds| ds.read_scalar::<u64>().ok())
-            .unwrap_or(1);
-        let total_frames = (nimages * ntrigger) as usize;
-
-        let data_collection_date =
-            read_string_dataset(&master, "/entry/instrument/detector/detectorSpecific/data_collection_date")
-                .or_else(|| read_string_dataset(&master, "/entry/start_time"));
-
-        let series_metadata = FrameMetadata {
-            beam_center_x,
-            beam_center_y,
-            detector_distance,
-            wavelength,
-            incident_energy,
-            detector_model,
-            pixel_size_x,
-            pixel_size_y,
-            exposure_time,
-            name_pattern: Some(master_path.to_string_lossy().into_owned()),
-            data_collection_date,
-            nimages: Some(nimages),
-            ntrigger: Some(ntrigger),
-            ..Default::default()
-        };
+        let summary = crate::catalogue::Summary::hdf(&master);
+        let mut series_metadata = summary.frame.clone();
+        let nimages = series_metadata.nimages.unwrap_or(0);
+        let ntrigger = series_metadata.ntrigger.unwrap_or(1);
+        let total_frames = nimages.checked_mul(ntrigger).context("Frame count overflow")? as usize;
+        series_metadata.name_pattern = Some(master_path.to_string_lossy().into_owned());
+        series_metadata.nimages = Some(nimages);
+        series_metadata.ntrigger = Some(ntrigger);
 
         // --- Saturation value ---
         let saturation_value = master
@@ -197,6 +156,7 @@ impl Hdf5Series {
             saturation_value,
             pixel_mask,
             pixel_mask_shape,
+            summary,
             series_metadata,
         })
     }
@@ -414,7 +374,7 @@ fn read_scalar_i64(ds: &hdf5::Dataset) -> Option<i64> {
     None
 }
 
-fn read_energy_ev(file: &hdf5::File, path: &str) -> Option<f64> {
+pub(crate) fn read_energy_ev(file: &hdf5::File, path: &str) -> Option<f64> {
     let ds = file.dataset(path).ok()?;
     let energy = ds.read_scalar::<f64>().ok()?;
     let scale = if let Ok(attr) = ds.attr("units") {
@@ -436,7 +396,7 @@ fn read_energy_ev(file: &hdf5::File, path: &str) -> Option<f64> {
 }
 
 /// Read a scalar string dataset, trying variable-length and fixed-length encodings.
-fn read_string_dataset(file: &hdf5::File, path: &str) -> Option<String> {
+pub(crate) fn read_string_dataset(file: &hdf5::File, path: &str) -> Option<String> {
     let ds = file.dataset(path).ok()?;
     if let Ok(s) = ds.read_scalar::<hdf5::types::VarLenUnicode>() {
         return Some(s.to_string());
@@ -448,7 +408,7 @@ fn read_string_dataset(file: &hdf5::File, path: &str) -> Option<String> {
 }
 
 /// Read a scalar dataset as f64 (handles f32 and f64 source types).
-fn read_scalar_f64(file: &hdf5::File, path: &str) -> Result<f64> {
+pub(crate) fn read_scalar_f64(file: &hdf5::File, path: &str) -> Result<f64> {
     let ds = file.dataset(path)?;
     // Try f64 first, fall back to f32.
     if let Ok(v) = ds.read_scalar::<f64>() {

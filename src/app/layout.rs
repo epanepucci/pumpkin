@@ -47,7 +47,15 @@ impl PumpkinApp {
         {
             Panel::left(("browser", narrow)).default_size(if narrow { 170.0 } else { 260.0 }).show(root, |ui| {
                 theme::Sidebar::Browser.heading(ui);
-                ScrollArea::vertical().show(ui, |ui| picked = db.show(ui));
+                if ui.add_enabled(self.mask_return_view.is_none(), egui::Button::new("Search datasets…"))
+                    .on_hover_text("Search indexed files by name, acquisition date and metadata (/ or Ctrl+Shift+F).").clicked()
+                {
+                    self.catalogue.open_search();
+                }
+                ScrollArea::vertical().show(ui, |ui| {
+                    if self.mask_return_view.is_none() { self.catalogue.shortcuts(ui); }
+                    picked = db.show(ui);
+                });
             });
         }
         if self.show_inspector || guiding {
@@ -970,6 +978,67 @@ mod tests {
             click(&mut app, if step == Step::Metadata { "Finish" } else { "Next" });
         }
         assert!(app.tour.is_none() && app.frame.is_none() && !app.show_inspector);
+    }
+
+    #[test]
+    fn slash_opens_search_but_types_normally_in_text_fields() {
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        let mut window = eframe::Frame::_new_kittest();
+        let slash = || vec![
+            egui::Event::Key {
+                key: egui::Key::Slash, physical_key: None, pressed: true, repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::Text("/".into()),
+            egui::Event::Key {
+                key: egui::Key::Slash, physical_key: None, pressed: false, repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        let mut path = String::new();
+        let field = egui::Id::unique("test path");
+        let _ = crate::run_test_ui(&ctx, Default::default(), |ui| {
+            ui.add(egui::TextEdit::singleline(&mut path).id(field)).request_focus();
+        });
+        let input = egui::RawInput { events: slash(), ..Default::default() };
+        let _ = crate::run_test_ui(&ctx, input, |ui| {
+            app.ui(ui, &mut window);
+            ui.add(egui::TextEdit::singleline(&mut path).id(field));
+        });
+        assert_eq!(path, "/");
+        assert!(!app.catalogue.open);
+        ctx.memory_mut(|m| m.surrender_focus(field));
+        let mut run = |events| {
+            let input = egui::RawInput { events, ..Default::default() };
+            crate::run_test_ui(&ctx, input, |ui| app.ui(ui, &mut window))
+        };
+        run(vec![]);
+        run(slash());
+        run(vec![]);
+        assert!(ctx.memory(|m| m.has_focus(egui::Id::unique("catalogue search"))));
+        run(slash());
+        text_center(&run(vec![]), "/");
+        assert!(app.catalogue.open);
+    }
+
+    #[test]
+    fn search_shortcut_without_browser_configuration() {
+        let ctx = Context::default();
+        let mut app = test_app(&ctx);
+        app.data_browser = None;
+        let mut window = eframe::Frame::_new_kittest();
+        let modifiers = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+        for _ in 0..2 {
+            let events = [true, false].map(|pressed| egui::Event::Key {
+                key: egui::Key::F, physical_key: None, pressed, repeat: false, modifiers,
+            }).to_vec();
+            let input = egui::RawInput { events, ..Default::default() };
+            let _ = crate::run_test_ui(&ctx, input, |ui| app.ui(ui, &mut window));
+            assert!(app.catalogue.open && app.catalogue.hints);
+            app.catalogue.hints = false;
+            app.catalogue.open = false;
+        }
     }
 
     #[test]

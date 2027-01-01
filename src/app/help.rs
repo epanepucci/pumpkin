@@ -44,7 +44,7 @@ fn general(ui: &mut egui::Ui) {
     for (heading, body) in [
         (
             "Open a dataset",
-            "Use Open in the File menu or the Browser to choose an HDF5 master, a linked data file or a numbered CBF image.",
+            "Use Open in the File menu or the Browser to choose an HDF5 master, a linked data file or a numbered CBF image. File > Search datasets finds indexed files. Try lysozyme since 10 weeks. Use Filters for the calendar, Saved to reuse a query, or right-click a result to add notes and labels.",
         ),
         (
             "App tour",
@@ -100,6 +100,7 @@ fn general(ui: &mut egui::Ui) {
 type Binding = (&'static str, &'static str);
 
 const KEYS: &[Binding] = &[
+    ("/ or Ctrl+Shift+F", "Search datasets. / types normally in text fields."),
     ("Ctrl+O", "Open an HDF5 or CBF image"),
     ("Ctrl+G", "Go to a frame or angle"),
     ("Left / Right", "Step back / forward one frame or group with the pointer over the image"),

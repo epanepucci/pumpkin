@@ -26,3 +26,7 @@ egui-file-dialog = "0.17"
 rpassword = "8"
 png = "0.18"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+getrandom = "0.4"
+rusqlite = { version = "0.37", features = ["bundled", "backup"] }
+unicode-casefold = "0.2"
+libc = "0.2"

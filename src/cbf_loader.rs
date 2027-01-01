@@ -257,6 +257,22 @@ fn first_number(s: &str) -> Option<f64> {
     numbers(s).first().copied()
 }
 
+pub(crate) fn summary(path: &Path) -> Option<crate::catalogue::Summary> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).ok()?.take(65536).read_to_end(&mut bytes).ok()?;
+    let end = bytes.windows(4).position(|w| w == BINARY_START)?;
+    let text = String::from_utf8_lossy(&bytes[..end]);
+    let mut frame = parse_mini_cbf_header(&text);
+    frame.data_collection_date = text.lines().map(|s| s.trim_start_matches(['#', ' ']).trim())
+        .find(|s| s.as_bytes().get(4) == Some(&b'-') && s.contains('T')).map(str::to_owned);
+    let value = |key| header_line(&text, key).and_then(first_number);
+    Some(crate::catalogue::Summary {
+        frame, omega: value("Start_angle"), step: value("Angle_increment"),
+        kappa: value("Kappa"), phi: value("Phi"), ..Default::default()
+    })
+}
+
 fn parse_mini_cbf_header(header: &str) -> FrameMetadata {
     let mut m = FrameMetadata::default();
     if let Some(v) = header_line(header, "Pixel_size").map(numbers) {
