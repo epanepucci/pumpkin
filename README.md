@@ -2,11 +2,76 @@
 
 A desktop application for viewing X-ray diffraction images from DECTRIS EIGER detectors, built with Rust and egui.
 
+## Pumpkin in action
+
+These short recordings use `lyso_10deg_s_1_master.h5`, a 3,600-frame lysozyme diffraction series. Expand a clip to watch it loop.
+
+<details>
+<summary><strong>Toggle the sidebars and switch to image-only view</strong></summary>
+
+Click **Browser** on the left or **Inspector** on the right of the menu bar to toggle each sidebar independently. Press **Tab** to hide the menu bar, sidebars and timeline together. Press **Tab** again to restore your layout.
+
+![The Browser opens, the Inspector hides and reopens, then the Browser closes. Tab hides and restores the controls.](docs/demos/sidebars.webp)
+
+</details>
+
+<details>
+<summary><strong>Measure a row of reflections with Line Profile</strong></summary>
+
+On the first image (frame 0), zoom in on a row of spots. Select **Inspector → Statistics and Tools → Line Profile**, then right-drag along the row. Release to inspect the intensity trace and detected peaks.
+
+![A line drawn across a row of reflections on frame 0 opens an intensity profile with five detected peaks.](docs/demos/profile.webp)
+
+</details>
+
+<details>
+<summary><strong>Find a dataset by name and image count</strong></summary>
+
+Press `/` outside a text field to open search. Type `lyso`, select the `images:` suggestion and enter `3600`. The query `lyso images:3600` combines a case-insensitive text match with an exact image count.
+
+![Search tips and autocomplete appear as the query narrows the catalogue to the lysozyme master file.](docs/demos/search.webp)
+
+</details>
+
+<details>
+<summary><strong>Adjust contrast to bring out spots</strong></summary>
+
+In **Inspector → Contrast**, clear **On new frame** and drag **Foreground**. Raising the upper display limit darkens the background. Lowering it makes weaker spots easier to see. The detector counts stay unchanged.
+
+![The foreground slider changes the brightness of the diffraction pattern while the histogram marker follows it.](docs/demos/contrast.webp)
+
+</details>
+
+<details>
+<summary><strong>Show and hide resolution rings</strong></summary>
+
+Choose **View → Resolution rings** to compare spots with labelled d-spacings in ångströms. Choose it again to hide the rings.
+
+![Cyan resolution rings appear around the beam centre and disappear when the menu option is cleared.](docs/demos/rings.webp)
+
+</details>
+
+<details>
+<summary><strong>Step through a scan and jump to 90°</strong></summary>
+
+Use **▶** to advance one frame and **▶▶** to jump by the selected interval. Hover over the timeline to preview a frame number and start angle, click to load it, then use **|◀** to return to the first image.
+
+To jump directly to an angle, press **Ctrl+G**, type `90d` in **Frame** mode and press **Enter**. In this scan, frame 900 starts at 90°.
+
+![The timeline advances to frames 1 and 11, then previews and loads frame 1230. Ctrl+G jumps to frame 900 at 90° before returning to frame 0.](docs/demos/navigation.webp)
+
+</details>
+
+<details>
+<summary>Earlier Browser and Dozor screenshots</summary>
+
 <img src="docs/pumpkin-mainwindow.png" alt="Pumpkin Diffraction Viewer" width="400">
 <img src="docs/pumpkin-databrowser-dozor.png" alt="Pumpkin databrowser and dozor plots" width="400">
 <img src="docs/pumpkin-databrowser-detail.png" alt="Pumpkin databrowser detail">
 
 *Screenshots show the earlier sidebar layout. The current menu bar toggles the left Browser and right Inspector independently.*
+
+</details>
 
 ## Features
 
